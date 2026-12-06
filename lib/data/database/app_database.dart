@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as path;
 import 'package:sqlite3/sqlite3.dart';
@@ -15,6 +16,26 @@ class AppDatabase {
   final Directory rootDirectory;
   final File databaseFile;
   final Database _database;
+  Future<void> _compaction = Future.value();
+
+  Future<void> compact() {
+    final databasePath = databaseFile.path;
+    final next = _compaction.then(
+      (_) => Isolate.run(() {
+        final connection = sqlite3.open(databasePath);
+        try {
+          connection.execute('PRAGMA busy_timeout = 5000');
+          connection.execute('VACUUM');
+          connection.select('PRAGMA wal_checkpoint(TRUNCATE)');
+        } finally {
+          connection.close();
+        }
+      }),
+    );
+    // A failed attempt must not prevent a later deletion from reclaiming space.
+    _compaction = next.catchError((Object _) {});
+    return next;
+  }
 
   /// A worker connection must not run schema initialization or modify settings.
   static AppDatabase openReadOnly(String databasePath) {

@@ -14,6 +14,8 @@ import '../ui/widgets/chrome_surface.dart';
 import '../ui/widgets/user_guide.dart';
 import '../ui/widgets/support_author_dialog.dart';
 import '../ui/widgets/app_about_dialog.dart';
+import '../ui/widgets/app_update_button.dart';
+import '../ui/widgets/sidebar_toggle_icon.dart';
 import '../ui/views/database_management_page.dart';
 import '../ui/views/project_list_view.dart';
 import '../ui/views/project_workspace_view.dart';
@@ -322,9 +324,6 @@ class _ProjectShellState extends State<ProjectShell> with WindowListener {
         _sidebarVisible = true;
         _activeContent = _ShellContent.workspace;
       });
-      if (!widget.controller.isRootExpanded) {
-        widget.controller.toggleRootExpansion();
-      }
       if (waitForSidebar) await Future<void>.delayed(_sidebarAnimationDuration);
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted) return;
@@ -703,9 +702,6 @@ class _WindowMenuBar extends StatelessWidget {
               SizedBox(width: isMacOS ? _macosTrafficLightInset : 10),
               _WindowToggleButton(
                 tooltip: sidebarVisible ? '隐藏项目树' : '显示项目树',
-                icon: sidebarVisible
-                    ? Icons.view_sidebar_outlined
-                    : Icons.view_sidebar,
                 selected: sidebarVisible,
                 onPressed: onToggleSidebar,
               ),
@@ -795,6 +791,10 @@ class _WindowMenuBar extends StatelessWidget {
                             ),
                         ],
                         child: const LText('语言'),
+                      ),
+                      MenuItemButton(
+                        onPressed: () => showAppUpdateDialog(context),
+                        child: const LText('检查更新'),
                       ),
                       MenuItemButton(
                         onPressed: onShowAbout,
@@ -915,13 +915,11 @@ class _WindowActionButton extends StatefulWidget {
 class _WindowToggleButton extends StatefulWidget {
   const _WindowToggleButton({
     required this.tooltip,
-    required this.icon,
     required this.onPressed,
     this.selected = false,
   });
 
   final String tooltip;
-  final IconData icon;
   final VoidCallback onPressed;
   final bool selected;
 
@@ -934,12 +932,10 @@ class _WindowToggleButtonState extends State<_WindowToggleButton> {
 
   @override
   Widget build(BuildContext context) {
-    final fillColor = widget.selected
-        ? AppTheme.selectionFill(context)
-        : (_hovered ? AppTheme.hoverFill(context) : Colors.transparent);
-    final foregroundColor = widget.selected
-        ? AppTheme.primaryOf(context)
-        : Theme.of(context).colorScheme.onSurface;
+    final fillColor = _hovered
+        ? AppTheme.hoverFill(context)
+        : Colors.transparent;
+    final foregroundColor = Theme.of(context).colorScheme.onSurfaceVariant;
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
@@ -957,12 +953,13 @@ class _WindowToggleButtonState extends State<_WindowToggleButton> {
           ),
           backgroundColor: WidgetStateProperty.all(fillColor),
           foregroundColor: WidgetStateProperty.all(foregroundColor),
-          side: WidgetStateProperty.all(
-            BorderSide(color: AppTheme.outlineSoft(context)),
-          ),
+          side: const WidgetStatePropertyAll(BorderSide.none),
         ),
         onPressed: widget.onPressed,
-        icon: Icon(widget.icon, size: 16),
+        icon: SidebarToggleIcon(
+          visible: widget.selected,
+          color: foregroundColor,
+        ),
       ),
     );
   }

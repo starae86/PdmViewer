@@ -2,6 +2,16 @@ enum SearchScope { all, table, column }
 
 enum SearchTarget { currentProject, allProjects }
 
+typedef PdmTableBrowse = ({
+  List<SearchResultItem> treeTables,
+  List<SearchResultItem> codeTables,
+});
+
+typedef WorkspaceTableBrowse = ({
+  List<SearchResultItem> results,
+  Map<String, PdmTableBrowse> files,
+});
+
 class SearchResultItem {
   const SearchResultItem({
     required this.id,

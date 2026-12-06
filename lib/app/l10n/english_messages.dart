@@ -72,6 +72,44 @@ const englishMessages = <String, String>{
   '语言': 'Language',
   '使用向导': 'Getting Started',
   '关于': 'About',
+  '收起全部': 'Collapse All',
+  'SQL 大小写': 'SQL Letter Case',
+  '大写': 'Uppercase',
+  '小写': 'Lowercase',
+  '检查更新': 'Check for Updates',
+  '检查中...': 'Checking...',
+  '有更新': 'Update Available',
+  '无更新': 'No Update',
+  '正在查询 GitHub 最新正式版本...': 'Checking the latest stable release on GitHub...',
+  '发现新版本': 'Update Available',
+  '当前已是最新版本': 'You Are Up to Date',
+  '当前版本': 'Installed Version',
+  '最新版本': 'Latest Version',
+  '更新说明': 'Release Notes',
+  '重新检查': 'Check Again',
+  '前往下载': 'Download',
+  '查看发布页面': 'View Releases',
+  '请在发布页面选择对应系统和架构的安装包。当前不会自动替换应用文件。':
+      'Choose the package for your OS and architecture on the release page. Application files are not replaced automatically.',
+  '无法读取当前应用版本，请重启应用后重试。':
+      'Could not read the installed version. Restart the app and try again.',
+  '检查更新超时，请检查网络后重试。':
+      'The update check timed out. Check your connection and try again.',
+  '无法连接 GitHub，请检查网络后重试。':
+      'Could not connect to GitHub. Check your connection and try again.',
+  '无法解析更新信息，请前往发布页面查看。':
+      'Could not read release information. Please visit the releases page.',
+  '未找到正式发布版本，请前往发布页面查看。':
+      'No stable release was found. Please visit the releases page.',
+  'GitHub 请求受限，请稍后重试或前往发布页面查看。':
+      'GitHub requests are limited. Try again later or visit the releases page.',
+  'GitHub 更新服务暂不可用，请稍后重试。':
+      'GitHub releases are temporarily unavailable. Try again later.',
+  '检查更新失败，请稍后重试。': 'The update check failed. Please try again later.',
+  '正在加载表...': 'Loading tables...',
+  '没有表': 'No tables',
+  '加载表列表失败': 'Could not load tables',
+  '重试': 'Retry',
   '支持表结构查看、DDL / DML 预览及可选的 JDBC 数据库逆向。':
       'Browse table structures, preview DDL / DML, and optionally reverse engineer databases via JDBC.',
   '问题反馈': 'Issues',
@@ -112,7 +150,7 @@ const englishMessages = <String, String>{
   '未检测到 PDM 文件变更。': 'No PDM file changes detected.',
   '一个用于浏览、搜索和管理 PowerDesigner PDM 文件的桌面工具。':
       'A desktop tool for browsing, searching, and managing PowerDesigner PDM files.',
-  '版本 1.0.0': 'Version 1.0.0',
+  '版本 1.0.1': 'Version 1.0.1',
   '检测到 PDM 文件变更': 'PDM File Changes Detected',
   '以下文件与上次成功导入时相比已发生变化，是否重新加载这些文件？':
       'These files have changed since their last successful import. Reload them?',
@@ -155,8 +193,8 @@ const englishMessages = <String, String>{
       'Click + here to create a project. Actions normally appear on hover and stay visible during this guide.',
   '点击项目旁的 +，选择一个或多个 PDM 文件。导入完成后即可查看表结构；也可以点“下一步”先了解搜索。':
       'Click + next to a project to choose PDM files. After importing, browse their tables, or choose Next to learn about search.',
-  '在这里输入表名、表注释或字段编码。右侧可切换搜索范围和表 / 字段。点击结果中的表名链接打开详情。':
-      'Search by table name, comment, or column code. Use the controls to change scope. Click a table link to open details.',
+  '在这里输入表名、表注释或字段编码。搜索范围跟随左侧选中的项目或 PDM，右侧可切换表 / 字段。点击结果中的表名链接打开详情。':
+      'Search by table name, comment, or column code within the project or PDM selected on the left. Use the controls to filter tables or columns. Click a table link to open details.',
   '从这里调整界面风格、浅色 / 深色模式、主题色和字体。设置会自动保存。':
       'Choose a visual style, light or dark mode, accent color, and font. Your applied settings are saved.',
   '以后可从“帮助 → 使用向导”重新查看。数据库逆向是可选功能，不影响日常查看 PDM。':

@@ -25,6 +25,7 @@ import 'package:pdm_viewer/data/services/pdm_writer_service.dart';
 import 'package:pdm_viewer/domain/models/pdm_models.dart';
 import 'package:pdm_viewer/ui/views/project_list_view.dart';
 import 'package:pdm_viewer/ui/views/project_workspace_view.dart';
+import 'package:pdm_viewer/ui/widgets/sidebar_toggle_icon.dart';
 
 void main() {
   const captureDir = String.fromEnvironment('UI_CAPTURE_DIR');
@@ -34,12 +35,14 @@ void main() {
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1100, 680));
       addTearDown(() => tester.binding.setSurfaceSize(null));
+      late ProjectRepository tabsRepository;
       final controller = (await tester.runAsync(() async {
         final temp = await Directory.systemTemp.createTemp('pdm_ui_test');
         final db = await AppDatabase.open(
           databasePath: '${temp.path}/state.db',
         );
         final repository = ProjectRepository(db);
+        tabsRepository = repository;
         final project = await repository.createProject('示例项目');
         final file = await repository.upsertProjectFile(
           projectId: project.id,
@@ -231,6 +234,23 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(find.text('字段视图'), findsOneWidget);
+          final opened = controller.results.first;
+          final project = controller.selectedProject!;
+          await tester.runAsync(
+            () => controller.selectProjectFile(project, opened.pdmFileId),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('字段视图'), findsNothing);
+          expect(find.text('当前范围'), findsNothing);
+          expect(find.text('全部项目'), findsNothing);
+          expect(controller.openTableTabs, hasLength(1));
+          await tester.runAsync(() => controller.selectProject(project));
+          await tester.pumpAndSettle();
+          expect(find.text('字段视图'), findsNothing);
+          expect(controller.selectedPdmFileId, isNull);
+          await tester.runAsync(() => controller.selectResult(opened));
+          await tester.pumpAndSettle();
+          expect(find.text('字段视图'), findsOneWidget);
           final pk = find.text('PK');
           final pkTheme = Theme.of(tester.element(pk));
           expect(
@@ -404,6 +424,28 @@ void main() {
       await tester.tap(find.text('跳过向导'));
       await tester.pumpAndSettle();
       expect(tester.getTopRight(sidebar).dx, tester.getTopLeft(workspace).dx);
+      expect(
+        tester
+            .widget<SidebarToggleIcon>(find.byType(SidebarToggleIcon))
+            .visible,
+        isTrue,
+      );
+      await tester.tap(find.byTooltip('隐藏项目树'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<SidebarToggleIcon>(find.byType(SidebarToggleIcon))
+            .visible,
+        isFalse,
+      );
+      await tester.tap(find.byTooltip('显示项目树'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<SidebarToggleIcon>(find.byType(SidebarToggleIcon))
+            .visible,
+        isTrue,
+      );
       final boundary = tester.getTopRight(sidebar);
       await tester.dragFrom(
         Offset(boundary.dx, boundary.dy + 180),
@@ -458,8 +500,31 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('user-guide-highlight')), findsNothing);
       expect(find.text('新建项目'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).decoration?.labelText,
+        isNull,
+      );
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).decoration?.hintText,
+        '项目名称',
+      );
       await tester.enterText(find.byType(TextField), '向导演示项目');
-      await tester.tap(find.text('保存'));
+      await tester.runAsync(() async {
+        await tester.tap(find.text('保存'));
+        for (
+          var i = 0;
+          i < 100 && (controller.isBusy || controller.isSearching);
+          i++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      });
+      for (var i = 0; i < 100 && find.text('导入 PDM').evaluate().isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
       await tester.pumpAndSettle();
       expect(find.text('导入 PDM'), findsOneWidget);
       expect(
@@ -468,6 +533,116 @@ void main() {
       );
       await tester.tap(find.text('跳过向导'));
       await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+      await tester.runAsync(() async {
+        await controller.createProject('Tabs');
+        final project = controller.selectedProject!;
+        final file = await tabsRepository.upsertProjectFile(
+          projectId: project.id,
+          filePath: 'tab-examples.pdm',
+        );
+        await tabsRepository.replaceProjectIndex(
+          projectId: project.id,
+          fileId: file.id,
+          lastImportedHash: 'tabs',
+          parsed: ParsedPdmFile(
+            modelName: 'Tabs',
+            sourcePath: file.path,
+            sourceName: 'tab-examples.pdm',
+            tables: [
+              for (var i = 0; i < 8; i++)
+                ParsedPdmTable(
+                  id: 'tab-$i',
+                  name: 'Tab $i',
+                  code: 'TAB_EXAMPLE_LONG_NAME_$i',
+                  comment: '',
+                  columns: const [],
+                ),
+            ],
+          ),
+        );
+        await controller.selectProject(project);
+        for (final result in controller.results.toList()) {
+          await controller.selectResult(result);
+        }
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.build(),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 600,
+                child: AnimatedBuilder(
+                  animation: controller,
+                  builder: (context, _) =>
+                      ProjectWorkspaceView(controller: controller),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final fixedHome = find.byKey(const ValueKey('workspace-home-tab'));
+      final homeRect = tester.getRect(fixedHome);
+      expect(
+        find.ancestor(
+          of: fixedHome,
+          matching: find.byType(SingleChildScrollView),
+        ),
+        findsNothing,
+      );
+      final firstChip = find.byKey(
+        ValueKey('workspace-detail-tab-${controller.openTableTabs[0].id}'),
+      );
+      final secondChip = find.byKey(
+        ValueKey('workspace-detail-tab-${controller.openTableTabs[1].id}'),
+      );
+      expect(
+        tester.getRect(secondChip).left - tester.getRect(firstChip).right,
+        closeTo(2, 0.1),
+      );
+      final tabsScroll = tester.widget<SingleChildScrollView>(
+        find.byKey(const ValueKey('workspace-detail-tabs-scroll')),
+      );
+      expect(tabsScroll.controller!.position.maxScrollExtent, greaterThan(0));
+      expect(tabsScroll.controller!.offset, greaterThan(0));
+      tabsScroll.controller!.jumpTo(0);
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => controller.selectResult(controller.results.last),
+      );
+      await tester.pumpAndSettle();
+      expect(tabsScroll.controller!.offset, greaterThan(0));
+      final scrollRect = tester.getRect(
+        find.byKey(const ValueKey('workspace-detail-tabs-scroll')),
+      );
+      final activeLast = find.byKey(
+        ValueKey('workspace-detail-tab-${controller.activeTableTabId}'),
+      );
+      expect(
+        tester.getRect(activeLast).right,
+        lessThanOrEqualTo(scrollRect.right + 1),
+      );
+      await tester.runAsync(
+        () => controller.selectResult(controller.results.first),
+      );
+      await tester.pumpAndSettle();
+      expect(tabsScroll.controller!.offset, closeTo(0, 1));
+      expect(
+        tester.getRect(firstChip).left,
+        greaterThanOrEqualTo(scrollRect.left - 1),
+      );
+      tabsScroll.controller!.jumpTo(
+        tabsScroll.controller!.position.maxScrollExtent,
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getRect(fixedHome), homeRect);
+      await tester.tap(fixedHome);
+      await tester.pumpAndSettle();
+      expect(find.text('字段视图'), findsNothing);
+      expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
   );

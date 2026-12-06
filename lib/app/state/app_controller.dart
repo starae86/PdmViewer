@@ -73,14 +73,26 @@ class AppController extends ChangeNotifier {
   List<TableDetailTab> _openTableTabs = const [];
   String? _activeTableTabId;
   SearchScope _scope = SearchScope.table;
-  SearchTarget _searchTarget = SearchTarget.allProjects;
+  SearchTarget _searchTarget = SearchTarget.currentProject;
+  int _workspaceHomeActivationVersion = 0;
   String _draftQuery = '';
   String _activeQuery = '';
   String? _selectedPdmFileId;
+  (String?, String?, String, SearchScope)? _completedSearchContext;
+  final Map<String, ({String revision, PdmTableBrowse data})> _readyPdmTables =
+      {};
+  final Map<
+    String,
+    ({
+      String revision,
+      Future<List<SearchResultItem>> tables,
+      Future<List<SearchResultItem>> results,
+    })
+  >
+  _treeTableLoads = {};
   List<StartupPdmChange> _pendingStartupFileChanges = const [];
   bool _hasPendingStartupReloadPrompt = false;
   bool _hasSeenUserGuide = false;
-  bool _isRootExpanded = true;
   final Set<String> _expandedProjectIds = <String>{};
   bool _isBusy = false;
   bool _isSearching = false;
@@ -91,6 +103,8 @@ class AppController extends ChangeNotifier {
   int _detailLoadGeneration = 0;
   int _tableActivationVersion = 0;
   int _treeLocationVersion = 0;
+  int _treeRevealVersion = 0;
+  int _treeCollapseVersion = 0;
 
   List<ProjectRecord> get projects => _projects;
   List<ProjectPdmFileRecord> get projectFiles => _projectFiles;
@@ -118,6 +132,7 @@ class AppController extends ChangeNotifier {
 
   SearchScope get scope => _scope;
   SearchTarget get searchTarget => _searchTarget;
+  int get workspaceHomeActivationVersion => _workspaceHomeActivationVersion;
   String get draftQuery => _draftQuery;
   String get activeQuery => _activeQuery;
   String? get selectedPdmFileId => _selectedPdmFileId;
@@ -125,7 +140,6 @@ class AppController extends ChangeNotifier {
       List.unmodifiable(_pendingStartupFileChanges);
   bool get hasPendingStartupReloadPrompt => _hasPendingStartupReloadPrompt;
   bool get hasSeenUserGuide => _hasSeenUserGuide;
-  bool get isRootExpanded => _isRootExpanded;
   Set<String> get expandedProjectIds => Set.unmodifiable(_expandedProjectIds);
   bool get isBusy => _isBusy;
   bool get isSearching => _isSearching;
@@ -134,6 +148,8 @@ class AppController extends ChangeNotifier {
       activeTableTab?.highlightedColumnIds ?? const [];
   int get tableActivationVersion => _tableActivationVersion;
   int get treeLocationVersion => _treeLocationVersion;
+  int get treeRevealVersion => _treeRevealVersion;
+  int get treeCollapseVersion => _treeCollapseVersion;
 
   bool isProjectExpanded(String projectId) =>
       _expandedProjectIds.contains(projectId);
@@ -582,6 +598,8 @@ class AppController extends ChangeNotifier {
 
     await _runBusy('正在新建项目...', () async {
       final project = await _projectRepository.createProject(trimmed);
+      _searchTarget = SearchTarget.currentProject;
+      _expandedProjectIds.add(project.id);
       await _reloadProjects(selectedProjectId: project.id);
     });
     return null;
@@ -610,6 +628,8 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> selectProject(ProjectRecord project) async {
+    _workspaceHomeActivationVersion++;
+    _searchTarget = SearchTarget.currentProject;
     _selectedProject = project;
     _selectedPdmFileId = null;
     _selectedResult = null;
@@ -620,6 +640,8 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> selectProjectFile(ProjectRecord project, String fileId) async {
+    _workspaceHomeActivationVersion++;
+    _searchTarget = SearchTarget.currentProject;
     if (_selectedProject?.id != project.id) {
       _selectedProject = project;
       _projectFiles = await _projectRepository.getProjectFiles(project.id);
@@ -628,12 +650,20 @@ class AppController extends ChangeNotifier {
     _selectedPdmFileId = fileId;
     _selectedResult = null;
     notifyListeners();
+    if (!_isSearching &&
+        _completedSearchContext == (project.id, fileId, _activeQuery, _scope)) {
+      return;
+    }
     await _refreshResults();
   }
 
-  void toggleRootExpansion() {
-    _isRootExpanded = !_isRootExpanded;
+  Future<void> selectProjectRoot() async {
+    _workspaceHomeActivationVersion++;
+    _searchTarget = SearchTarget.allProjects;
+    _selectedPdmFileId = null;
+    _selectedResult = null;
     notifyListeners();
+    await _refreshResults();
   }
 
   void toggleProjectExpansion(String projectId) {
@@ -646,7 +676,6 @@ class AppController extends ChangeNotifier {
   }
 
   void expandAllProjectNodes() {
-    _isRootExpanded = true;
     _expandedProjectIds
       ..clear()
       ..addAll(_projects.map((project) => project.id));
@@ -654,8 +683,8 @@ class AppController extends ChangeNotifier {
   }
 
   void collapseAllProjectNodes() {
-    _isRootExpanded = true;
     _expandedProjectIds.clear();
+    _treeCollapseVersion++;
     notifyListeners();
   }
 
@@ -669,7 +698,6 @@ class AppController extends ChangeNotifier {
       return null;
     }
 
-    _isRootExpanded = true;
     _expandedProjectIds.add(tab.projectId);
     _selectedProject = projects.first;
     _selectedPdmFileId = tab.pdmFileId;
@@ -1017,7 +1045,17 @@ class AppController extends ChangeNotifier {
     _activeTableTabId = tabId;
     _tableActivationVersion++;
     await _syncActiveTabState(preloadedDetail: detail, preferredResult: result);
+    _revealActiveTableInTree();
     notifyListeners();
+  }
+
+  void _revealActiveTableInTree() {
+    final tab = activeTableTab;
+    if (tab == null) return;
+    _expandedProjectIds
+      ..clear()
+      ..add(tab.projectId);
+    _treeRevealVersion++;
   }
 
   Future<TableDetail?> loadTableDetailForResult(SearchResultItem result) {
@@ -1040,6 +1078,89 @@ class AppController extends ChangeNotifier {
     return _searchRepository.browse(projectId: projectId);
   }
 
+  Future<List<SearchResultItem>> loadTreeTables({
+    required String projectId,
+    required String pdmFileId,
+  }) => _loadPdmBrowse(projectId: projectId, pdmFileId: pdmFileId).tables;
+
+  PdmTableBrowse? readyPdmTables({
+    required String projectId,
+    required String pdmFileId,
+  }) {
+    final ready = _readyPdmTables[pdmFileId];
+    return ready?.revision == _treeRevision(projectId, pdmFileId)
+        ? ready?.data
+        : null;
+  }
+
+  ({
+    String revision,
+    Future<List<SearchResultItem>> tables,
+    Future<List<SearchResultItem>> results,
+  })
+  _loadPdmBrowse({required String projectId, required String pdmFileId}) {
+    final revision = _treeRevision(projectId, pdmFileId);
+    final ready = readyPdmTables(projectId: projectId, pdmFileId: pdmFileId);
+    final cached = _treeTableLoads.remove(pdmFileId);
+    if (cached != null && cached.revision == revision) {
+      _treeTableLoads[pdmFileId] = cached;
+      return cached;
+    }
+    if (ready != null) {
+      final entry = (
+        revision: revision,
+        tables: Future.value(ready.treeTables),
+        results: Future.value(ready.codeTables),
+      );
+      _treeTableLoads[pdmFileId] = entry;
+      return entry;
+    }
+    late final Future<PdmTableBrowse> loading;
+    late final Future<List<SearchResultItem>> tables;
+    loading = (() async {
+      try {
+        final data = await _searchRepository.browsePdmTables(
+          projectId: projectId,
+          pdmFileId: pdmFileId,
+        );
+        if (revision == _treeRevision(projectId, pdmFileId)) {
+          _readyPdmTables[pdmFileId] = (revision: revision, data: data);
+        }
+        return data;
+      } catch (_) {
+        if (identical(_treeTableLoads[pdmFileId]?.tables, tables)) {
+          _treeTableLoads.remove(pdmFileId);
+        }
+        rethrow;
+      }
+    })();
+    tables = loading.then((data) => data.treeTables);
+    final results = loading.then((data) => data.codeTables);
+    // Either consumer may be absent; keep failures handled until it awaits them.
+    tables.ignore();
+    results.ignore();
+    final entry = (revision: revision, tables: tables, results: results);
+    _treeTableLoads[pdmFileId] = entry;
+    // Keep only a few recent PDMs, rather than retaining every imported model.
+    while (_treeTableLoads.length > 4) {
+      _treeTableLoads.remove(_treeTableLoads.keys.first);
+    }
+    return entry;
+  }
+
+  String _treeRevision(String projectId, String fileId) {
+    for (final file in projectFilesFor(projectId)) {
+      if (file.id == fileId) {
+        final projectName = _projects
+            .where((p) => p.id == projectId)
+            .firstOrNull
+            ?.name;
+        return '$projectName:${file.lastImportedHash}:${file.lastImportedAt}:${file.importError}';
+      }
+    }
+    return '';
+  }
+
   Future<List<SearchResultItem>> loadPreviewTargetsForPdmFile({
     required String projectId,
     required String pdmFileId,
@@ -1049,10 +1170,13 @@ class AppController extends ChangeNotifier {
 
   Future<void> selectTableTab(String tabId) async {
     if (_activeTableTabId == tabId) {
+      _revealActiveTableInTree();
+      notifyListeners();
       return;
     }
     _activeTableTabId = tabId;
     await _syncActiveTabState();
+    _revealActiveTableInTree();
     notifyListeners();
   }
 
@@ -1124,10 +1248,12 @@ class AppController extends ChangeNotifier {
   Future<void> _reloadProjects({String? selectedProjectId}) async {
     _projects = await _projectRepository.getProjects();
     final resolvedSelection = selectedProjectId ?? _selectedProject?.id;
-    final shouldSelectFirstProjectByDefault =
-        resolvedSelection == null && _selectedProject == null;
 
     if (_projects.isEmpty) {
+      _searchTarget = SearchTarget.allProjects;
+      _expandedProjectIds.clear();
+      _readyPdmTables.clear();
+      _treeTableLoads.clear();
       _selectedProject = null;
       _selectedPdmFileId = null;
       _projectFiles = const [];
@@ -1142,12 +1268,19 @@ class AppController extends ChangeNotifier {
       return;
     }
 
-    _selectedProject = _projects.firstWhere(
-      (project) => project.id == resolvedSelection,
-      orElse: () => _projects.first,
-    );
-    if (shouldSelectFirstProjectByDefault) {
-      _expandedProjectIds.add(_selectedProject!.id);
+    final previous = _projects
+        .where((project) => project.id == resolvedSelection)
+        .firstOrNull;
+    _selectedProject = previous ?? _projects.first;
+    if (previous == null) {
+      _selectedPdmFileId = null;
+      _expandedProjectIds.clear();
+      if (_projects.length == 1) {
+        _searchTarget = SearchTarget.currentProject;
+        _expandedProjectIds.add(_projects.single.id);
+      } else {
+        _searchTarget = SearchTarget.allProjects;
+      }
     }
     await _reloadProjectFilesMap();
     await _loadWorkspace();
@@ -1193,17 +1326,42 @@ class AppController extends ChangeNotifier {
       return;
     }
 
-    _isSearching = true;
-    notifyListeners();
+    final ready =
+        _activeQuery.trim().isEmpty &&
+            scopedProjectId != null &&
+            scopedPdmId != null
+        ? readyPdmTables(projectId: scopedProjectId, pdmFileId: scopedPdmId)
+        : null;
+    _isSearching = ready == null;
+    if (_isSearching) notifyListeners();
 
     late final List<SearchResultItem> results;
+    WorkspaceTableBrowse? workspace;
+    final usePdmBrowse =
+        _activeQuery.trim().isEmpty &&
+        scopedProjectId != null &&
+        scopedPdmId != null;
     try {
-      results = await _searchRepository.search(
-        projectId: scopedProjectId,
-        keyword: _activeQuery,
-        scope: _scope,
-        pdmFileId: scopedPdmId,
-      );
+      if (_activeQuery.trim().isEmpty && scopedPdmId == null) {
+        workspace = await _searchRepository.browseWorkspaceTables(
+          projectId: scopedProjectId,
+        );
+        results = workspace.results;
+      } else {
+        results = ready != null
+            ? ready.codeTables
+            : usePdmBrowse
+            ? await _loadPdmBrowse(
+                projectId: scopedProjectId,
+                pdmFileId: scopedPdmId,
+              ).results
+            : await _searchRepository.search(
+                projectId: scopedProjectId,
+                keyword: _activeQuery,
+                scope: _scope,
+                pdmFileId: scopedPdmId,
+              );
+      }
     } catch (_) {
       if (generation != _searchGeneration) return;
       _isSearching = false;
@@ -1215,7 +1373,30 @@ class AppController extends ChangeNotifier {
       return;
     }
 
-    _results = _sortResultsByCode(results);
+    if (workspace != null) {
+      _readyPdmTables.clear();
+      _treeTableLoads.clear();
+      for (final entry in _projectFilesByProjectId.entries) {
+        if (scopedProjectId != null && entry.key != scopedProjectId) continue;
+        for (final file in entry.value) {
+          _readyPdmTables[file.id] = (
+            revision: _treeRevision(entry.key, file.id),
+            data:
+                workspace.files[file.id] ??
+                (treeTables: const [], codeTables: const []),
+          );
+        }
+      }
+    }
+    _results = usePdmBrowse || workspace != null
+        ? results
+        : _sortResultsByCode(results);
+    _completedSearchContext = (
+      scopedProjectId,
+      scopedPdmId,
+      _activeQuery,
+      _scope,
+    );
     _isSearching = false;
 
     if (_results.isEmpty) {
@@ -1324,6 +1505,26 @@ class AppController extends ChangeNotifier {
       );
     }
     _projectFilesByProjectId = filesByProjectId;
+    _readyPdmTables.removeWhere((id, ready) {
+      for (final files in filesByProjectId.values) {
+        for (final file in files) {
+          if (file.id == id) {
+            return ready.revision != _treeRevision(file.projectId, id);
+          }
+        }
+      }
+      return true;
+    });
+    _treeTableLoads.removeWhere((id, cached) {
+      for (final files in filesByProjectId.values) {
+        for (final file in files) {
+          if (file.id == id) {
+            return cached.revision != _treeRevision(file.projectId, id);
+          }
+        }
+      }
+      return true;
+    });
   }
 
   Future<StartupPdmChangeStatus?> _detectStartupChangeStatus(

@@ -6,7 +6,7 @@
 
 ![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-0078D4?style=flat-square)
 ![Flutter](https://img.shields.io/badge/built_with-Flutter-02569B?style=flat-square&logo=flutter)
-![Version](https://img.shields.io/badge/version-1.0.0-0068DA?style=flat-square)
+![Version](https://img.shields.io/badge/version-1.0.1-0068DA?style=flat-square)
 
 **English** | **[简体中文](README_zh.md)**
 
@@ -20,6 +20,15 @@ PdmViewer is a Flutter desktop tool for browsing and searching PowerDesigner `.p
 Organize models by project, inspect tables in tabs, and generate Oracle, MySQL, or PostgreSQL SQL without connecting to a database.
 **Java is not required for everyday PDM viewing.** JDBC reverse engineering is a separate, optional workflow.
 
+## What's New in 1.0.1
+
+- Browse code-sorted tables directly in the project tree, with automatic reveal of the active table and SQL preview from table context menus or hover actions.
+- Keep Home pinned and automatically scroll the tab bar to the active detail tab.
+- Choose uppercase or lowercase SQL for previews, copying, and export while preserving literals and comments.
+- Remember window size and maximized/fullscreen state; maximize on first launch and reduce close-time saving delays.
+- Check for updates from Help or About, with GitHub/Gitee fallback and an explicit TLS 1.2 minimum.
+- Reuse cached table summaries and compact the SQLite database after removing projects or PDM files.
+
 ## Interface Preview
 
 All screenshots are rendered from the actual application using only [`examples/sample.pdm`](examples/sample.pdm).
@@ -28,7 +37,10 @@ Window controls and system fonts vary by platform.
 
 ### Projects and Table Search
 
-Search the current scope or all projects. Click a table-name link to open its detail tab.
+Single-click a project or PDM in the left tree to browse and search its tables. Double-click a node or use its arrow to expand/collapse it. Expanded PDMs show table codes; click a table node or table-name link to open its detail tab.
+
+The top-level **Projects** node is always expanded. On startup, a single project expands automatically; with multiple projects, they start collapsed and **Projects** is selected to show all tables.
+Its **Expand All / Collapse All** actions control descendant branches without hiding the top-level node.
 
 ![Home with the three sample tables](docs/screenshots/en/home.png)
 
@@ -77,7 +89,7 @@ These screenshots show example configuration only, with no database connection o
 | Area | Capabilities |
 | --- | --- |
 | Projects | Multiple PDM files, file-change checks, containing folders, locate the active table in the tree |
-| Search | Tables and columns within a project, a PDM file, or all projects |
+| Search | Tables and columns within the project or PDM selected in the left tree |
 | Table workspace | Multiple detail tabs, resizable columns, cell/range selection, row/column copy, camelCase copy |
 | SQL | Oracle / MySQL / PostgreSQL DDL and CRUD templates; project, PDM, or multi-table previews; copy and save `.sql` |
 | Find in page | Match case, whole words, previous/next navigation in columns and SQL |
@@ -87,6 +99,8 @@ These screenshots show example configuration only, with no database connection o
 | Optional reverse engineering | JDBC drivers, data sources, metadata SQL, execution logs, and PDM export |
 
 Large SQL previews display only the first **200 tables**; find-in-preview searches that subset. **Copy all and save still include every selected table.** DDL and comment generation are independently selectable.
+
+SQL previews offer **Uppercase / Lowercase** (uppercase by default), applied consistently to preview, copy, and file export. String literals, quoted identifiers, and comments retain their original case.
 
 Visual styles use shared Flutter components with style-specific configuration, not separate native WinUI or AppKit implementations.
 
@@ -132,6 +146,8 @@ Build options do not imply that every architecture has a published or tested bin
 By default, Chinese system language settings use Chinese; all other system languages use English. A manual language selection is saved and takes precedence over the system setting.
 UI language does not translate project names, PDM metadata, SQL, or driver-provided diagnostics.
 
+Window dimensions and maximized/full-screen state are remembered between launches. Without saved settings, the app starts maximized. Restored normal dimensions are limited to the current screen's work area.
+
 ## Theme Switching Example
 
 Open **Theme → Theme**, change the settings, then choose **Apply**. **Cancel** discards the pending changes.
@@ -148,6 +164,12 @@ For example, choose **Default + Light + Medium contrast + Blue** during the day.
 To restore the initial appearance, choose **Reset**, review the settings, and choose **Apply**.
 
 See the [column details](#column-details) and [dark-mode DML](#dml-and-dark-mode) screenshots above for light and dark examples.
+
+## Checking for Updates
+
+Choose **Help → Check for Updates** to check immediately, or open **Help → About** and click **Check for Updates**. It queries the latest stable GitHub Release, falling back to Gitee if GitHub cannot be checked. The same button shows **Update Available** only after confirming a higher version; click it to open that release page. All other outcomes, including network failures, show **No Update**; click again to retry. This status does not guarantee a successful network check.
+
+This checks versions but **does not automatically download, replace, or restart the app**. Choose the correct Windows/macOS architecture on the release page. Publishers should update `pubspec.yaml` and use semantic release tags such as `v1.0.1`; drafts and prereleases are excluded.
 
 ## JDBC Reverse Engineering (Optional)
 
@@ -196,7 +218,7 @@ For Oracle / OceanBase Oracle, the login user and target Schema may differ: for 
 Built-in SQL replaces `%SCHEMA%` / `%CATALOG%` before execution. An empty Schema uses the connection's current schema, falling back to the current username if unavailable. Do not hard-code placeholders such as `YOUR_SCHEMA` in custom SQL.
 If no tables are exported or a stage takes too long, inspect the actual SQL, target schema, current stage, and errors in the log before checking permissions and driver settings.
 
-Settings and indexes are stored in a `PdmViewer` subdirectory of the OS application-support directory: `PdmViewer.db` and `theme.json`.
+Settings and indexes are stored in a `PdmViewer` subdirectory of the OS application-support directory: `PdmViewer.db`, `theme.json`, and `window.json`.
 Source PDM files are not modified; export paths are user-selected.
 **Data-source settings may contain credentials. Protect local configuration and do not commit it.**
 

@@ -240,6 +240,7 @@ void main() {
       expect(find.text('Help'), findsOneWidget);
       await tester.tap(find.text('Help'));
       await tester.pumpAndSettle();
+      expect(find.text('Check for Updates'), findsOneWidget);
       await tester.tap(find.text('Support the Author'));
       await tester.pumpAndSettle();
       expect(find.text('Alipay'), findsOneWidget);
@@ -255,7 +256,8 @@ void main() {
 
       await tester.tap(find.text('Home'));
       await tester.pumpAndSettle();
-      expect(find.text('Current Scope'), findsOneWidget);
+      expect(find.text('Current Scope'), findsNothing);
+      expect(find.text('All Projects'), findsNothing);
       expect(find.text('Tables: 3'), findsOneWidget);
       await tester.binding.setSurfaceSize(const Size(800, 500));
       await tester.pumpAndSettle();

@@ -2,8 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app/l10n/app_strings.dart';
+import '../../data/services/app_update_service.dart';
+import 'app_update_button.dart';
 
-Future<void> showAppAboutDialog(BuildContext context) => showDialog<void>(
+Future<void> showAppAboutDialog(
+  BuildContext context, {
+  AppUpdateService? updateService,
+}) => showDialog<void>(
   context: context,
   builder: (context) => AlertDialog(
     title: const LText('关于'),
@@ -16,7 +21,7 @@ Future<void> showAppAboutDialog(BuildContext context) => showDialog<void>(
           children: [
             Text('PdmViewer', style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 6),
-            const LText('版本 1.0.0'),
+            const LText('版本 1.0.1'),
             const SizedBox(height: 12),
             const LText('一个用于浏览、搜索和管理 PowerDesigner PDM 文件的桌面工具。'),
             const SizedBox(height: 8),
@@ -52,6 +57,7 @@ Future<void> showAppAboutDialog(BuildContext context) => showDialog<void>(
       ),
     ),
     actions: [
+      AppUpdateButton(service: updateService),
       FilledButton(
         onPressed: () => Navigator.of(context).pop(),
         child: const LText('关闭'),
@@ -68,7 +74,10 @@ class _ProjectLink extends StatelessWidget {
 
   Future<void> _open(BuildContext context) async {
     try {
-      if (await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication)) {
+      if (await launchUrl(
+        Uri.parse(url),
+        mode: LaunchMode.externalApplication,
+      )) {
         return;
       }
     } catch (_) {

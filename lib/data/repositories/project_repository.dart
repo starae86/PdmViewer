@@ -56,6 +56,7 @@ class ProjectRepository {
 
   Future<void> deleteProject(String projectId) async {
     database.execute('DELETE FROM projects WHERE id = ?', [projectId]);
+    await database.compact();
   }
 
   Future<List<ProjectPdmFileRecord>> getProjectFiles(String projectId) async {
@@ -184,6 +185,7 @@ class ProjectRepository {
       );
       _touchProject(projectId);
     });
+    await database.compact();
   }
 
   Future<void> replaceProjectIndex({
@@ -259,10 +261,10 @@ class ProjectRepository {
     required String fileId,
     required String message,
   }) async {
-    database.execute(
-      'UPDATE project_files SET import_error = ? WHERE id = ?',
-      [message, fileId],
-    );
+    database.execute('UPDATE project_files SET import_error = ? WHERE id = ?', [
+      message,
+      fileId,
+    ]);
   }
 
   Future<ProjectWorkspaceStats> getWorkspaceStats(String? projectId) async {
@@ -392,10 +394,10 @@ class ProjectRepository {
   }
 
   void _touchProject(String projectId, {String? updatedAtIso}) {
-    database.execute(
-      'UPDATE projects SET updated_at = ? WHERE id = ?',
-      [updatedAtIso ?? DateTime.now().toIso8601String(), projectId],
-    );
+    database.execute('UPDATE projects SET updated_at = ? WHERE id = ?', [
+      updatedAtIso ?? DateTime.now().toIso8601String(),
+      projectId,
+    ]);
   }
 
   int _singleInt(Iterable<dynamic> rows) {

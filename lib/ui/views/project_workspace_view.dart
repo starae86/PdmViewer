@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import '../../app/l10n/app_strings.dart';
 import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
@@ -13,6 +14,7 @@ import '../../domain/models/pdm_models.dart';
 import '../../domain/models/search_models.dart';
 import 'project_workspace_copy.dart';
 import 'project_workspace_ddl.dart';
+import 'sql_letter_case.dart';
 import '../widgets/search_text_field.dart';
 import '../widgets/user_guide.dart';
 
@@ -30,6 +32,7 @@ class _ProjectWorkspaceViewState extends State<ProjectWorkspaceView> {
   late String _activeWorkspaceTabId;
   String? _lastObservedDetailTabId;
   int _lastObservedTableActivationVersion = 0;
+  int _lastObservedHomeActivationVersion = 0;
   int _lastUserGuideSession = 0;
 
   @override
@@ -39,6 +42,8 @@ class _ProjectWorkspaceViewState extends State<ProjectWorkspaceView> {
     _lastObservedDetailTabId = widget.controller.activeTableTabId;
     _lastObservedTableActivationVersion =
         widget.controller.tableActivationVersion;
+    _lastObservedHomeActivationVersion =
+        widget.controller.workspaceHomeActivationVersion;
   }
 
   @override
@@ -54,7 +59,10 @@ class _ProjectWorkspaceViewState extends State<ProjectWorkspaceView> {
         .map((tab) => tab.id)
         .toSet();
 
-    if (currentDetailTabId != null &&
+    final homeVersion = widget.controller.workspaceHomeActivationVersion;
+    if (homeVersion != _lastObservedHomeActivationVersion) {
+      _activeWorkspaceTabId = _homeTabId;
+    } else if (currentDetailTabId != null &&
         currentDetailTabId != _lastObservedDetailTabId) {
       _activeWorkspaceTabId = currentDetailTabId;
     } else if (currentDetailTabId != null &&
@@ -67,6 +75,7 @@ class _ProjectWorkspaceViewState extends State<ProjectWorkspaceView> {
 
     _lastObservedDetailTabId = currentDetailTabId;
     _lastObservedTableActivationVersion = currentActivationVersion;
+    _lastObservedHomeActivationVersion = homeVersion;
   }
 
   void _selectWorkspaceTab(String tabId) {
@@ -104,6 +113,7 @@ class _ProjectWorkspaceViewState extends State<ProjectWorkspaceView> {
         Column(
           children: [
             _WorkspaceTabsBar(
+              activationVersion: controller.tableActivationVersion,
               activeTabId: _activeWorkspaceTabId,
               detailTabs: controller.openTableTabs,
               onSelect: _selectWorkspaceTab,
@@ -701,39 +711,6 @@ class _SearchToolbarState extends State<_SearchToolbar> {
             ),
           ),
           const SizedBox(width: 8),
-          SegmentedButton<SearchTarget>(
-            showSelectedIcon: false,
-            style: ButtonStyle(
-              visualDensity: const VisualDensity(horizontal: -1, vertical: -1),
-              padding: WidgetStateProperty.all(
-                const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              ),
-              textStyle: WidgetStatePropertyAll(toolbarTextStyle),
-            ),
-            segments: [
-              ButtonSegment(
-                value: SearchTarget.currentProject,
-                label: Tooltip(
-                  message: context.tr(
-                    '仅在左侧当前选中范围内搜索。选中项目时搜索该项目全部 PDM，选中 PDM 时仅搜索当前 PDM。',
-                  ),
-                  child: LText('当前范围', style: toolbarTextStyle),
-                ),
-              ),
-              ButtonSegment(
-                value: SearchTarget.allProjects,
-                label: Tooltip(
-                  message: context.tr('忽略左侧当前选择，直接在全部项目的全部 PDM 中搜索。'),
-                  child: LText('全部项目', style: toolbarTextStyle),
-                ),
-              ),
-            ],
-            selected: {controller.searchTarget},
-            onSelectionChanged: (selection) {
-              controller.setSearchTarget(selection.first);
-            },
-          ),
-          const SizedBox(width: 8),
           SegmentedButton<SearchScope>(
             showSelectedIcon: false,
             style: ButtonStyle(
@@ -1066,6 +1043,7 @@ class _TableDdlPreviewDialogState extends State<_TableDdlPreviewDialog> {
   static const int _visiblePreviewLimit = 200;
 
   DdlDialect _dialect = DdlDialect.oracle;
+  SqlLetterCase _sqlLetterCase = SqlLetterCase.upper;
   bool _includeDdl = true;
   bool _includeComments = true;
   final FocusNode _focusNode = FocusNode(debugLabel: 'preview-sql-focus');
@@ -1106,6 +1084,13 @@ class _TableDdlPreviewDialogState extends State<_TableDdlPreviewDialog> {
   }
 
   String _composeItemPreviewText(_TableDdlPreviewItem item) {
+    return convertSqlLetterCase(
+      _composeRawItemPreviewText(item),
+      _sqlLetterCase,
+    );
+  }
+
+  String _composeRawItemPreviewText(_TableDdlPreviewItem item) {
     final code = (item.result.tableCode ?? '').trim().isNotEmpty
         ? item.result.tableCode!.trim()
         : item.result.title.trim();
@@ -1575,7 +1560,8 @@ class _TableDdlPreviewDialogState extends State<_TableDdlPreviewDialog> {
                         ],
                         selected: {_dialect},
                         showSelectedIcon: false,
-                        onSelectionChanged: _isLoading
+                        onSelectionChanged:
+                            _isLoading || _isMaterializingFullSql
                             ? null
                             : (selection) {
                                 setState(() {
@@ -1615,6 +1601,35 @@ class _TableDdlPreviewDialogState extends State<_TableDdlPreviewDialog> {
                                 _refreshPreviewContent();
                                 _rebuildSearchMatches();
                               },
+                      ),
+                      Tooltip(
+                        message: context.tr('SQL 大小写'),
+                        child: SegmentedButton<SqlLetterCase>(
+                          key: const ValueKey('preview-sql-letter-case'),
+                          showSelectedIcon: false,
+                          segments: const [
+                            ButtonSegment(
+                              value: SqlLetterCase.upper,
+                              label: LText('大写'),
+                            ),
+                            ButtonSegment(
+                              value: SqlLetterCase.lower,
+                              label: LText('小写'),
+                            ),
+                          ],
+                          selected: {_sqlLetterCase},
+                          onSelectionChanged:
+                              _isLoading || _isMaterializingFullSql
+                              ? null
+                              : (values) {
+                                  setState(() {
+                                    _sqlLetterCase = values.first;
+                                    _selectedText = '';
+                                  });
+                                  _refreshPreviewContent();
+                                  _rebuildSearchMatches();
+                                },
+                        ),
                       ),
                       if (!_isLoading && _isLargePreview)
                         _Pill(
@@ -3918,6 +3933,7 @@ class _DetailSearchOverlay extends StatelessWidget {
 class _WorkspaceTabsBar extends StatefulWidget {
   const _WorkspaceTabsBar({
     required this.activeTabId,
+    required this.activationVersion,
     required this.detailTabs,
     required this.onSelect,
     required this.onClose,
@@ -3928,6 +3944,7 @@ class _WorkspaceTabsBar extends StatefulWidget {
   });
 
   final String activeTabId;
+  final int activationVersion;
   final List<TableDetailTab> detailTabs;
   final ValueChanged<String> onSelect;
   final ValueChanged<String> onClose;
@@ -3944,6 +3961,8 @@ class _WorkspaceTabsBarState extends State<_WorkspaceTabsBar> {
   static const double _scrollStep = 220;
   static const String _homeTabId = _ProjectWorkspaceViewState._homeTabId;
   final ScrollController _scrollController = ScrollController();
+  final Map<String, GlobalKey> _tabKeys = {};
+  bool _revealScheduled = false;
   bool _showScrollButtons = false;
 
   @override
@@ -3951,6 +3970,7 @@ class _WorkspaceTabsBarState extends State<_WorkspaceTabsBar> {
     super.initState();
     _scrollController.addListener(_syncOverflowState);
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncOverflowState());
+    _scheduleActiveTabReveal();
   }
 
   @override
@@ -3959,6 +3979,43 @@ class _WorkspaceTabsBarState extends State<_WorkspaceTabsBar> {
     if (oldWidget.detailTabs.length != widget.detailTabs.length) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _syncOverflowState());
     }
+    final ids = widget.detailTabs.map((tab) => tab.id).toSet();
+    _tabKeys.removeWhere((id, _) => !ids.contains(id));
+    if (oldWidget.activeTabId != widget.activeTabId ||
+        oldWidget.activationVersion != widget.activationVersion ||
+        oldWidget.detailTabs.length != widget.detailTabs.length) {
+      _scheduleActiveTabReveal();
+    }
+  }
+
+  void _scheduleActiveTabReveal() {
+    if (_revealScheduled || widget.activeTabId == _homeTabId) return;
+    _revealScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _revealScheduled = false;
+      if (!mounted || !_scrollController.hasClients) return;
+      final render = _tabKeys[widget.activeTabId]?.currentContext
+          ?.findRenderObject();
+      if (render == null || !render.attached) return;
+      final viewport = RenderAbstractViewport.maybeOf(render);
+      if (viewport == null) return;
+      final position = _scrollController.position;
+      final left = viewport.getOffsetToReveal(render, 0).offset;
+      final right = viewport.getOffsetToReveal(render, 1).offset;
+      final target =
+          (position.pixels > left
+                  ? left
+                  : position.pixels < right
+                  ? right
+                  : position.pixels)
+              .clamp(position.minScrollExtent, position.maxScrollExtent);
+      if ((target - position.pixels).abs() < 1) return;
+      _scrollController.animateTo(
+        target,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+      );
+    });
   }
 
   @override
@@ -3977,6 +4034,7 @@ class _WorkspaceTabsBarState extends State<_WorkspaceTabsBar> {
       setState(() {
         _showScrollButtons = nextValue;
       });
+      _scheduleActiveTabReveal();
     }
   }
 
@@ -4026,36 +4084,43 @@ class _WorkspaceTabsBarState extends State<_WorkspaceTabsBar> {
         padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
         child: Row(
           children: [
+            _WorkspaceHomeTabChip(
+              key: const ValueKey('workspace-home-tab'),
+              selected: widget.activeTabId == _homeTabId,
+              onTap: () => widget.onSelect(_homeTabId),
+            ),
+            const SizedBox(width: 2),
             Expanded(
               child: NotificationListener<ScrollMetricsNotification>(
                 onNotification: (notification) {
                   _syncOverflowState();
+                  _scheduleActiveTabReveal();
                   return false;
                 },
                 child: Listener(
                   onPointerSignal: _handlePointerSignal,
                   child: SingleChildScrollView(
+                    key: const ValueKey('workspace-detail-tabs-scroll'),
                     controller: _scrollController,
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: [
-                        _WorkspaceHomeTabChip(
-                          selected: widget.activeTabId == _homeTabId,
-                          onTap: () => widget.onSelect(_homeTabId),
-                        ),
-                        const SizedBox(width: 6),
                         for (final tab in widget.detailTabs) ...[
-                          _TableTabChip(
-                            tab: tab,
-                            selected: tab.id == widget.activeTabId,
-                            onTap: () => widget.onSelect(tab.id),
-                            onClose: () => widget.onClose(tab.id),
-                            onCloseOthers: () => widget.onCloseOthers(tab.id),
-                            onCloseLeft: () => widget.onCloseLeft(tab.id),
-                            onCloseRight: () => widget.onCloseRight(tab.id),
-                            onCloseAll: widget.onCloseAll,
+                          KeyedSubtree(
+                            key: _tabKeys.putIfAbsent(tab.id, GlobalKey.new),
+                            child: _TableTabChip(
+                              key: ValueKey('workspace-detail-tab-${tab.id}'),
+                              tab: tab,
+                              selected: tab.id == widget.activeTabId,
+                              onTap: () => widget.onSelect(tab.id),
+                              onClose: () => widget.onClose(tab.id),
+                              onCloseOthers: () => widget.onCloseOthers(tab.id),
+                              onCloseLeft: () => widget.onCloseLeft(tab.id),
+                              onCloseRight: () => widget.onCloseRight(tab.id),
+                              onCloseAll: widget.onCloseAll,
+                            ),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 2),
                         ],
                       ],
                     ),
@@ -4090,7 +4155,11 @@ class _WorkspaceTabsBarState extends State<_WorkspaceTabsBar> {
 }
 
 class _WorkspaceHomeTabChip extends StatelessWidget {
-  const _WorkspaceHomeTabChip({required this.selected, required this.onTap});
+  const _WorkspaceHomeTabChip({
+    super.key,
+    required this.selected,
+    required this.onTap,
+  });
 
   final bool selected;
   final VoidCallback onTap;
@@ -4321,6 +4390,7 @@ class _TabScrollButton extends StatelessWidget {
 
 class _TableTabChip extends StatelessWidget {
   const _TableTabChip({
+    super.key,
     required this.tab,
     required this.selected,
     required this.onTap,

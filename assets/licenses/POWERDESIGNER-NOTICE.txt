@@ -1,0 +1,12 @@
+PowerDesigner PDM file icon
+
+Asset: assets/logo-powerdesigner.png
+Source: Project-provided PowerDesigner logo asset.
+
+PowerDesigner and its icon artwork belong to their respective rights holders.
+The icon identifies PowerDesigner PDM files only; PdmViewer is not affiliated
+with or endorsed by PowerDesigner's rights holders.
+
+This third-party artwork is not covered by PdmViewer's MIT License. No rights
+to the artwork or trademarks are granted by that license. Review applicable
+third-party permissions before redistributing the asset.

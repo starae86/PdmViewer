@@ -47,7 +47,7 @@ void main() {
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
       expect(find.text('PdmViewer'), findsOneWidget);
-      expect(find.text(english ? 'Version 1.0.0' : '版本 1.0.0'), findsOneWidget);
+      expect(find.text(english ? 'Version 1.0.1' : '版本 1.0.1'), findsOneWidget);
       for (final url in [
         'https://github.com/starae86/PdmViewer',
         'https://gitee.com/starae86/PdmViewer',

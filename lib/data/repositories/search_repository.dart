@@ -9,15 +9,68 @@ class SearchRepository {
 
   final AppDatabase database;
 
+  Future<WorkspaceTableBrowse> browseWorkspaceTables({String? projectId}) {
+    final databasePath = database.databaseFile.path;
+    return Isolate.run(() async {
+      final connection = AppDatabase.openReadOnly(databasePath);
+      try {
+        final results = await SearchRepository(
+          connection,
+        ).browse(projectId: projectId);
+        final groups = <String, List<SearchResultItem>>{};
+        for (final table in results) {
+          (groups[table.pdmFileId] ??= []).add(table);
+        }
+        return (
+          results: results,
+          files: {
+            for (final entry in groups.entries)
+              entry.key: _tableBrowse(entry.value),
+          },
+        );
+      } finally {
+        connection.dispose();
+      }
+    });
+  }
+
+  static PdmTableBrowse _tableBrowse(List<SearchResultItem> codeTables) {
+    // The browse query already orders by code; share it with the tree.
+    return (treeTables: codeTables, codeTables: codeTables);
+  }
+
+  Future<List<SearchResultItem>> browseTreeTables({
+    required String projectId,
+    required String pdmFileId,
+  }) async => (await browsePdmTables(
+    projectId: projectId,
+    pdmFileId: pdmFileId,
+  )).treeTables;
+
+  Future<PdmTableBrowse> browsePdmTables({
+    required String projectId,
+    required String pdmFileId,
+  }) {
+    final databasePath = database.databaseFile.path;
+    return Isolate.run(() async {
+      final connection = AppDatabase.openReadOnly(databasePath);
+      try {
+        final codeTables = await SearchRepository(
+          connection,
+        ).browse(projectId: projectId, pdmFileId: pdmFileId);
+        return _tableBrowse(codeTables);
+      } finally {
+        connection.dispose();
+      }
+    });
+  }
+
   Future<List<SearchResultItem>> search({
     String? projectId,
     required String keyword,
     required SearchScope scope,
     String? pdmFileId,
   }) async {
-    if (keyword.trim().isEmpty) {
-      return browse(projectId: projectId, pdmFileId: pdmFileId);
-    }
     final databasePath = database.databaseFile.path;
     return Isolate.run(
       () => _searchInBackground(

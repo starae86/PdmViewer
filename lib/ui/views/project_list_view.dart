@@ -1,11 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/foundation.dart';
 import '../../app/l10n/app_strings.dart';
 
 import '../../app/state/app_controller.dart';
 import '../../app/theme/app_theme.dart';
 import '../widgets/chrome_surface.dart';
+import '../widgets/project_tree_icons.dart';
 import '../widgets/user_guide.dart';
 import '../../domain/models/project.dart';
+import '../../domain/models/search_models.dart';
 import 'project_workspace_view.dart';
 
 class ProjectListView extends StatelessWidget {
@@ -24,52 +30,44 @@ class ProjectListView extends StatelessWidget {
       child: Column(
         children: [
           _ProjectTreeRootNode(
-            expanded: controller.isRootExpanded,
+            selected: controller.searchTarget == SearchTarget.allProjects,
+            onSelect: controller.selectProjectRoot,
             suppressHover: suppressHover,
-            onToggleExpanded: controller.toggleRootExpansion,
             onExpandAll: controller.expandAllProjectNodes,
             onCollapseAll: controller.collapseAllProjectNodes,
             onLocateActivePdm: () => _locateActivePdm(context),
             onCreateProject: () => _createProject(context),
           ),
           Expanded(
-            child: controller.isRootExpanded
-                ? _ProjectTreeBody(
-                    controller: controller,
-                    suppressHover: suppressHover,
-                    onCreateProject: () => _createProject(context),
-                    onEditProject: (project) => _showProjectDialog(
-                      context,
-                      title: '修改项目名称',
-                      initialValue: project.name,
-                      onSubmit: (value) =>
-                          controller.renameProject(project.id, value),
-                    ),
-                    onDeleteProject: (project) =>
-                        _confirmDeleteProject(context, project),
-                    onImportPdm: (project) => _importPdm(context, project),
-                    onPreviewProject: (project) =>
-                        _previewProjectSql(context, project),
-                    onProjectSecondaryTapDown: (project, globalPosition) =>
-                        _showProjectContextMenu(
-                          context,
-                          project,
-                          globalPosition,
-                        ),
-                    onDeletePdm: (project, file) =>
-                        _confirmDeletePdm(context, project, file),
-                    onPreviewPdm: (project, file) =>
-                        _previewPdmSql(context, project, file),
-                    onPdmSecondaryTapDown: (project, file, globalPosition) =>
-                        _showPdmContextMenu(
-                          context,
-                          project,
-                          file,
-                          globalPosition,
-                        ),
-                    onOpenPdmFolder: (file) => _openPdmFolder(context, file),
-                  )
-                : const SizedBox.shrink(),
+            child: _ProjectTreeBody(
+              controller: controller,
+              suppressHover: suppressHover,
+              onCreateProject: () => _createProject(context),
+              onEditProject: (project) => _showProjectDialog(
+                context,
+                title: '修改项目名称',
+                initialValue: project.name,
+                onSubmit: (value) =>
+                    controller.renameProject(project.id, value),
+              ),
+              onDeleteProject: (project) =>
+                  _confirmDeleteProject(context, project),
+              onImportPdm: (project) => _importPdm(context, project),
+              onPreviewProject: (project) =>
+                  _previewProjectSql(context, project),
+              onProjectSecondaryTapDown: (project, globalPosition) =>
+                  _showProjectContextMenu(context, project, globalPosition),
+              onDeletePdm: (project, file) =>
+                  _confirmDeletePdm(context, project, file),
+              onPreviewPdm: (project, file) =>
+                  _previewPdmSql(context, project, file),
+              onPdmSecondaryTapDown: (project, file, globalPosition) =>
+                  _showPdmContextMenu(context, project, file, globalPosition),
+              onOpenPdmFolder: (file) => _openPdmFolder(context, file),
+              onPreviewTable: (table) => _previewTableSql(context, table),
+              onTableSecondaryTapDown: (table, position) =>
+                  _showTableContextMenu(context, table, position),
+            ),
           ),
         ],
       ),
@@ -138,8 +136,7 @@ class ProjectListView extends StatelessWidget {
             controller: inputController,
             autofocus: true,
             decoration: InputDecoration(
-              labelText: context.tr('项目名称'),
-              hintText: context.tr('例如：API 管理 / 财务中台'),
+              hintText: context.tr('项目名称'),
               isDense: true,
             ),
             onSubmitted: (_) => submit(dialogContext),
@@ -314,6 +311,36 @@ class ProjectListView extends StatelessWidget {
     );
   }
 
+  Future<void> _previewTableSql(BuildContext context, SearchResultItem table) =>
+      showSqlPreviewDialog(
+        context: context,
+        targets: [table],
+        loadDetail: controller.loadTableDetailForResult,
+        loadDetails: controller.loadTableDetailsForResults,
+        suggestedFileName: buildPreviewSuggestedFileNameForResults([table]),
+      );
+
+  Future<void> _showTableContextMenu(
+    BuildContext context,
+    SearchResultItem table,
+    Offset position,
+  ) async {
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final action = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(position.dx, position.dy, 0, 0),
+        Offset.zero & overlay.size,
+      ),
+      items: const [
+        PopupMenuItem(value: 'previewSql', height: 36, child: LText('预览 SQL')),
+      ],
+    );
+    if (action == 'previewSql' && context.mounted) {
+      await _previewTableSql(context, table);
+    }
+  }
+
   Future<void> _showProjectContextMenu(
     BuildContext context,
     ProjectRecord project,
@@ -430,6 +457,8 @@ class _ProjectTreeBody extends StatefulWidget {
     required this.onPreviewPdm,
     required this.onPdmSecondaryTapDown,
     required this.onOpenPdmFolder,
+    required this.onPreviewTable,
+    required this.onTableSecondaryTapDown,
   });
 
   final AppController controller;
@@ -452,24 +481,163 @@ class _ProjectTreeBody extends StatefulWidget {
   )
   onPdmSecondaryTapDown;
   final ValueChanged<ProjectPdmFileRecord> onOpenPdmFolder;
+  final ValueChanged<SearchResultItem> onPreviewTable;
+  final void Function(SearchResultItem table, Offset position)
+  onTableSecondaryTapDown;
 
   @override
   State<_ProjectTreeBody> createState() => _ProjectTreeBodyState();
 }
 
 class _ProjectTreeBodyState extends State<_ProjectTreeBody> {
+  static const double _rowHeight = 30;
   final ScrollController _scrollController = ScrollController();
   String? _lastGuideStep;
-  final Map<String, GlobalKey> _pdmNodeKeys = <String, GlobalKey>{};
+  final Set<String> _expandedPdmIds = {};
+  final Map<String, _PdmTreeData> _pdmTables = {};
   int _lastLocationVersion = 0;
+  int _lastRevealVersion = 0;
+  int _lastCollapseVersion = 0;
+  String? _pendingRevealFileId;
+  String? _pendingRevealTableId;
+  bool _entriesDirty = true;
+  List<ProjectRecord>? _lastProjects;
+  Set<String> _lastExpandedProjects = {};
+  Map<String, List<ProjectPdmFileRecord>> _lastProjectFiles = {};
+  List<_TreeEntry> _visibleEntries = const [];
+
+  List<_TreeEntry> _entriesFor(AppController controller) {
+    final expanded = controller.expandedProjectIds;
+    final unchanged =
+        identical(_lastProjects, controller.projects) &&
+        setEquals(expanded, _lastExpandedProjects) &&
+        controller.projects.every(
+          (project) => identical(
+            _lastProjectFiles[project.id],
+            controller.projectFilesFor(project.id),
+          ),
+        );
+    if (!_entriesDirty && unchanged) return _visibleEntries;
+    _entriesDirty = false;
+    _lastProjects = controller.projects;
+    _lastExpandedProjects = expanded;
+    _lastProjectFiles = {
+      for (final p in controller.projects)
+        p.id: controller.projectFilesFor(p.id),
+    };
+    final entries = <_TreeEntry>[];
+    final validFileIds = <String>{};
+    for (final project in controller.projects) {
+      entries.add(_TreeEntry(project));
+      final files = controller.projectFilesFor(project.id);
+      validFileIds.addAll(files.map((file) => file.id));
+      if (!expanded.contains(project.id)) continue;
+      for (final file in files) {
+        entries.add(_TreeEntry(project, file: file));
+        if (!_expandedPdmIds.contains(file.id)) continue;
+        final data = _tablesFor(file);
+        if (data.tables?.isNotEmpty == true) {
+          for (final table in data.tables!) {
+            entries.add(_TreeEntry(project, file: file, table: table));
+          }
+        } else if (data.tables != null || data.failed || data.showLoading) {
+          entries.add(_TreeEntry(project, file: file, status: data));
+        }
+      }
+    }
+    _pdmTables.removeWhere((id, data) {
+      if (validFileIds.contains(id)) return false;
+      data.loadingTimer?.cancel();
+      return true;
+    });
+    _expandedPdmIds.removeWhere((id) => !validFileIds.contains(id));
+    return _visibleEntries = entries;
+  }
+
+  _PdmTreeData _tablesFor(ProjectPdmFileRecord file) {
+    final revision =
+        '${file.lastImportedHash}:${file.lastImportedAt}:${file.importError}';
+    final existing = _pdmTables[file.id];
+    if (existing != null && existing.revision == revision) return existing;
+    existing?.loadingTimer?.cancel();
+    final data = _PdmTreeData(revision);
+    _pdmTables[file.id] = data;
+    final ready = widget.controller.readyPdmTables(
+      projectId: file.projectId,
+      pdmFileId: file.id,
+    );
+    if (ready != null) {
+      data.tables = ready.treeTables;
+      return data;
+    }
+    data.loadingTimer = Timer(const Duration(milliseconds: 160), () {
+      if (!mounted ||
+          !identical(_pdmTables[file.id], data) ||
+          data.tables != null ||
+          data.failed) {
+        return;
+      }
+      setState(() {
+        data.showLoading = true;
+        _entriesDirty = true;
+      });
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      try {
+        final tables = await widget.controller.loadTreeTables(
+          projectId: file.projectId,
+          pdmFileId: file.id,
+        );
+        if (!mounted || !identical(_pdmTables[file.id], data)) return;
+        setState(() {
+          data.tables = tables;
+          _entriesDirty = true;
+        });
+      } catch (_) {
+        if (!mounted || !identical(_pdmTables[file.id], data)) return;
+        setState(() {
+          data.failed = true;
+          _entriesDirty = true;
+        });
+      } finally {
+        data.loadingTimer?.cancel();
+      }
+    });
+    return data;
+  }
+
+  void _togglePdm(ProjectPdmFileRecord file) {
+    setState(() {
+      _entriesDirty = true;
+      if (!_expandedPdmIds.remove(file.id)) {
+        _expandedPdmIds.add(file.id);
+      }
+    });
+  }
 
   @override
   void dispose() {
+    for (final data in _pdmTables.values) {
+      data.loadingTimer?.cancel();
+    }
     _scrollController.dispose();
     super.dispose();
   }
 
-  void _scheduleLocationIfNeeded() {
+  void _scheduleLocationIfNeeded(List<_TreeEntry> entries) {
+    if (_pendingRevealFileId != null) {
+      final index = entries.indexWhere(
+        (entry) =>
+            entry.file?.id == _pendingRevealFileId &&
+            entry.table?.sourceTableId == _pendingRevealTableId,
+      );
+      if (index >= 0) {
+        _pendingRevealFileId = null;
+        _pendingRevealTableId = null;
+        _scrollToNode(index);
+      }
+    }
     final version = widget.controller.treeLocationVersion;
     if (version == _lastLocationVersion) {
       return;
@@ -479,15 +647,20 @@ class _ProjectTreeBodyState extends State<_ProjectTreeBody> {
     if (fileId == null) {
       return;
     }
+    final index = entries.indexWhere((entry) => entry.file?.id == fileId);
+    if (index >= 0) _scrollToNode(index);
+  }
+
+  void _scrollToNode(int index) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) {
         return;
       }
-      final targetContext = _pdmNodeKeys[fileId]?.currentContext;
-      if (targetContext != null) {
-        Scrollable.ensureVisible(
-          targetContext,
-          alignment: 0.5,
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          (index * _rowHeight -
+                  _scrollController.position.viewportDimension / 2)
+              .clamp(0.0, _scrollController.position.maxScrollExtent),
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOutCubic,
         );
@@ -497,7 +670,6 @@ class _ProjectTreeBodyState extends State<_ProjectTreeBody> {
 
   @override
   Widget build(BuildContext context) {
-    _scheduleLocationIfNeeded();
     final guide = UserGuideScope.maybeOf(context);
     final guideStep = guide?.active == true
         ? '${guide!.session}:${guide.step}'
@@ -513,132 +685,239 @@ class _ProjectTreeBodyState extends State<_ProjectTreeBody> {
       }
     }
     final controller = widget.controller;
+    if (_lastCollapseVersion != controller.treeCollapseVersion) {
+      _lastCollapseVersion = controller.treeCollapseVersion;
+      _lastRevealVersion = controller.treeRevealVersion;
+      _expandedPdmIds.clear();
+      _pendingRevealFileId = null;
+      _pendingRevealTableId = null;
+      _entriesDirty = true;
+    }
+    if (_lastRevealVersion != controller.treeRevealVersion) {
+      _lastRevealVersion = controller.treeRevealVersion;
+      final tab = controller.activeTableTab;
+      if (tab != null) {
+        _expandedPdmIds
+          ..clear()
+          ..add(tab.pdmFileId);
+        _pendingRevealFileId = tab.pdmFileId;
+        _pendingRevealTableId = tab.sourceTableId;
+        _entriesDirty = true;
+      }
+    }
     if (controller.projects.isEmpty) {
       return _SidebarEmptyState(onCreate: widget.onCreateProject);
     }
 
     final selectedProjectId = controller.selectedProject?.id;
-    return ListView.separated(
+    final entries = _entriesFor(controller);
+    _scheduleLocationIfNeeded(entries);
+    return ListView.builder(
       controller: _scrollController,
-      itemCount: controller.projects.length,
-      separatorBuilder: (_, _) => const SizedBox.shrink(),
+      itemExtent: _rowHeight,
+      itemCount: entries.length,
       itemBuilder: (context, index) {
-        final project = controller.projects[index];
+        final entry = entries[index];
+        final project = entry.project;
+        final file = entry.file;
+        final table = entry.table;
+        final status = entry.status;
+        if (status != null) {
+          return Padding(
+            padding: const EdgeInsets.only(left: 52, right: 8),
+            child: Row(
+              children: [
+                if (!status.failed && status.tables == null) ...[
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: LText(
+                    status.failed
+                        ? '加载表列表失败'
+                        : status.tables == null
+                        ? '正在加载表...'
+                        : '没有表',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (status.failed)
+                  _TreeActionButton(
+                    icon: Icons.refresh,
+                    tooltip: context.tr('重试'),
+                    onPressed: () => setState(() {
+                      _pdmTables.remove(file!.id);
+                      _entriesDirty = true;
+                    }),
+                  ),
+              ],
+            ),
+          );
+        }
+        if (table != null) {
+          return _ProjectTreeNodeRow(
+            key: ValueKey('tree-table-${table.id}'),
+            indentLevel: 3,
+            suppressHover: widget.suppressHover,
+            leadingIcon: Icons.table_chart_outlined,
+            isTable: true,
+            title: (table.tableCode ?? '').trim().isNotEmpty
+                ? table.tableCode!.trim()
+                : table.displayTableLabel,
+            selected:
+                controller.activeTableTab?.projectId == table.projectId &&
+                controller.activeTableTab?.pdmFileId == table.pdmFileId &&
+                controller.activeTableTab?.sourceTableId == table.sourceTableId,
+            onTap: () => controller.selectResult(table),
+            onSecondaryTapDown: (position) =>
+                widget.onTableSecondaryTapDown(table, position),
+            actions: [
+              _TreeActionButton(
+                icon: Icons.code_outlined,
+                tooltip: context.tr('预览 SQL'),
+                onPressed: () => widget.onPreviewTable(table),
+              ),
+            ],
+          );
+        }
+        if (file != null) {
+          return _ProjectTreeNodeRow(
+            key: ValueKey('tree-pdm-${file.id}'),
+            indentLevel: 2,
+            suppressHover: widget.suppressHover,
+            leadingIcon: file.hasError
+                ? Icons.error_outline
+                : Icons.description_outlined,
+            title: file.displayName,
+            isPdmFile: !file.hasError,
+            selected: controller.selectedPdmFileId == file.id,
+            titleColor: file.hasError
+                ? AppTheme.warningForeground(context)
+                : null,
+            onTap: () => controller.selectProjectFile(project, file.id),
+            onDoubleTap: () => _togglePdm(file),
+            isExpandable: true,
+            isExpanded: _expandedPdmIds.contains(file.id),
+            onToggleExpanded: () => _togglePdm(file),
+            onSecondaryTapDown: (position) =>
+                widget.onPdmSecondaryTapDown(project, file, position),
+            actions: [
+              _TreeActionButton(
+                icon: Icons.code_outlined,
+                tooltip: context.tr('预览 SQL'),
+                onPressed: () => widget.onPreviewPdm(project, file),
+              ),
+              _TreeActionButton(
+                icon: Icons.folder_open_outlined,
+                tooltip: context.tr('打开所在文件夹'),
+                onPressed: () => widget.onOpenPdmFolder(file),
+              ),
+              _TreeActionButton(
+                icon: Icons.close,
+                tooltip: context.tr('删除 PDM'),
+                onPressed: () => widget.onDeletePdm(project, file),
+              ),
+            ],
+          );
+        }
+        final firstProject = project.id == controller.projects.first.id;
         final projectSelected =
             selectedProjectId == project.id &&
+            controller.searchTarget == SearchTarget.currentProject &&
             controller.selectedPdmFileId == null;
         final expanded = controller.isProjectExpanded(project.id);
-        final files = controller.projectFilesFor(project.id);
         final importButton = _TreeActionButton(
           icon: Icons.add,
           tooltip: context.tr('新增 PDM'),
           onPressed: () => widget.onImportPdm(project),
         );
 
-        return Column(
-          children: [
-            _ProjectTreeNodeRow(
-              indentLevel: 1,
-              forceActions:
-                  index == 0 &&
-                  guide?.active == true &&
-                  guide!.target == UserGuideTarget.importPdm,
-              suppressHover: widget.suppressHover,
-              leadingIcon: expanded ? Icons.folder_open : Icons.folder_outlined,
-              title: project.name,
-              selected: projectSelected,
-              onTap: () async {
-                controller.toggleProjectExpansion(project.id);
-                await controller.selectProject(project);
-              },
-              onSecondaryTapDown: (globalPosition) =>
-                  widget.onProjectSecondaryTapDown(project, globalPosition),
-              actions: [
-                if (index == 0)
-                  UserGuideAnchor(
-                    target: UserGuideTarget.importPdm,
-                    child: importButton,
-                  )
-                else
-                  importButton,
-                _TreeActionButton(
-                  icon: Icons.code_outlined,
-                  tooltip: context.tr('预览 SQL'),
-                  onPressed: () => widget.onPreviewProject(project),
-                ),
-                _TreeActionButton(
-                  icon: Icons.edit_outlined,
-                  tooltip: context.tr('修改项目名称'),
-                  onPressed: () => widget.onEditProject(project),
-                ),
-                _TreeActionButton(
-                  icon: Icons.close,
-                  tooltip: context.tr('删除项目'),
-                  onPressed: () => widget.onDeleteProject(project),
-                ),
-              ],
-              isExpandable: true,
-              isExpanded: expanded,
-              onToggleExpanded: () =>
-                  controller.toggleProjectExpansion(project.id),
+        return _ProjectTreeNodeRow(
+          key: ValueKey('tree-project-${project.id}'),
+          indentLevel: 1,
+          forceActions:
+              firstProject &&
+              guide?.active == true &&
+              guide!.target == UserGuideTarget.importPdm,
+          suppressHover: widget.suppressHover,
+          leadingIcon: expanded ? Icons.folder_open : Icons.folder_outlined,
+          title: project.name,
+          selected: projectSelected,
+          onTap: () => controller.selectProject(project),
+          onDoubleTap: () => controller.toggleProjectExpansion(project.id),
+          onSecondaryTapDown: (globalPosition) =>
+              widget.onProjectSecondaryTapDown(project, globalPosition),
+          actions: [
+            if (firstProject)
+              UserGuideAnchor(
+                target: UserGuideTarget.importPdm,
+                child: importButton,
+              )
+            else
+              importButton,
+            _TreeActionButton(
+              icon: Icons.code_outlined,
+              tooltip: context.tr('预览 SQL'),
+              onPressed: () => widget.onPreviewProject(project),
             ),
-            if (expanded)
-              for (final file in files) ...[
-                _ProjectTreeNodeRow(
-                  key: _pdmNodeKeys.putIfAbsent(file.id, GlobalKey.new),
-                  indentLevel: 2,
-                  suppressHover: widget.suppressHover,
-                  leadingIcon: file.hasError
-                      ? Icons.error_outline
-                      : Icons.description_outlined,
-                  title: file.displayName,
-                  selected: controller.selectedPdmFileId == file.id,
-                  titleColor: file.hasError
-                      ? AppTheme.warningForeground(context)
-                      : null,
-                  onTap: () => controller.selectProjectFile(project, file.id),
-                  onSecondaryTapDown: (globalPosition) => widget
-                      .onPdmSecondaryTapDown(project, file, globalPosition),
-                  actions: [
-                    _TreeActionButton(
-                      icon: Icons.code_outlined,
-                      tooltip: context.tr('预览 SQL'),
-                      onPressed: () => widget.onPreviewPdm(project, file),
-                    ),
-                    _TreeActionButton(
-                      icon: Icons.folder_open_outlined,
-                      tooltip: context.tr('打开所在文件夹'),
-                      onPressed: () => widget.onOpenPdmFolder(file),
-                    ),
-                    _TreeActionButton(
-                      icon: Icons.close,
-                      tooltip: context.tr('删除 PDM'),
-                      onPressed: () => widget.onDeletePdm(project, file),
-                    ),
-                  ],
-                ),
-              ],
+            _TreeActionButton(
+              icon: Icons.edit_outlined,
+              tooltip: context.tr('修改项目名称'),
+              onPressed: () => widget.onEditProject(project),
+            ),
+            _TreeActionButton(
+              icon: Icons.close,
+              tooltip: context.tr('删除项目'),
+              onPressed: () => widget.onDeleteProject(project),
+            ),
           ],
+          isExpandable: true,
+          isExpanded: expanded,
+          onToggleExpanded: () => controller.toggleProjectExpansion(project.id),
         );
       },
     );
   }
 }
 
+class _PdmTreeData {
+  _PdmTreeData(this.revision);
+
+  final String revision;
+  List<SearchResultItem>? tables;
+  bool failed = false;
+  bool showLoading = false;
+  Timer? loadingTimer;
+}
+
+class _TreeEntry {
+  const _TreeEntry(this.project, {this.file, this.table, this.status});
+
+  final ProjectRecord project;
+  final ProjectPdmFileRecord? file;
+  final SearchResultItem? table;
+  final _PdmTreeData? status;
+}
+
 class _ProjectTreeRootNode extends StatelessWidget {
   const _ProjectTreeRootNode({
-    required this.expanded,
+    required this.selected,
+    required this.onSelect,
     required this.suppressHover,
-    required this.onToggleExpanded,
     required this.onExpandAll,
     required this.onCollapseAll,
     required this.onLocateActivePdm,
     required this.onCreateProject,
   });
 
-  final bool expanded;
+  final bool selected;
+  final VoidCallback onSelect;
   final bool suppressHover;
-  final VoidCallback onToggleExpanded;
   final VoidCallback onExpandAll;
   final VoidCallback onCollapseAll;
   final VoidCallback onLocateActivePdm;
@@ -653,10 +932,10 @@ class _ProjectTreeRootNode extends StatelessWidget {
           guide?.active == true &&
           guide!.target == UserGuideTarget.createProject,
       suppressHover: suppressHover,
-      leadingIcon: expanded ? Icons.folder_open : Icons.folder_outlined,
+      leadingIcon: Icons.folder_open,
       title: context.tr('项目'),
-      selected: false,
-      onTap: onToggleExpanded,
+      selected: selected,
+      onTap: onSelect,
       actions: [
         UserGuideAnchor(
           target: UserGuideTarget.createProject,
@@ -678,13 +957,11 @@ class _ProjectTreeRootNode extends StatelessWidget {
         ),
         _TreeActionButton(
           icon: Icons.unfold_less,
-          tooltip: context.tr('收缩全部'),
+          tooltip: context.tr('收起全部'),
           onPressed: onCollapseAll,
         ),
       ],
-      isExpandable: true,
-      isExpanded: expanded,
-      onToggleExpanded: onToggleExpanded,
+      isExpanded: true,
     );
   }
 }
@@ -698,6 +975,7 @@ class _ProjectTreeNodeRow extends StatefulWidget {
     required this.title,
     required this.selected,
     required this.onTap,
+    this.onDoubleTap,
     this.onSecondaryTapDown,
     this.titleColor,
     this.actions = const [],
@@ -705,6 +983,8 @@ class _ProjectTreeNodeRow extends StatefulWidget {
     this.isExpanded = false,
     this.onToggleExpanded,
     this.forceActions = false,
+    this.isPdmFile = false,
+    this.isTable = false,
   });
 
   final int indentLevel;
@@ -713,6 +993,7 @@ class _ProjectTreeNodeRow extends StatefulWidget {
   final String title;
   final bool selected;
   final VoidCallback onTap;
+  final VoidCallback? onDoubleTap;
   final ValueChanged<Offset>? onSecondaryTapDown;
   final Color? titleColor;
   final List<Widget> actions;
@@ -720,6 +1001,8 @@ class _ProjectTreeNodeRow extends StatefulWidget {
   final bool isExpanded;
   final VoidCallback? onToggleExpanded;
   final bool forceActions;
+  final bool isPdmFile;
+  final bool isTable;
 
   @override
   State<_ProjectTreeNodeRow> createState() => _ProjectTreeNodeRowState();
@@ -727,6 +1010,28 @@ class _ProjectTreeNodeRow extends StatefulWidget {
 
 class _ProjectTreeNodeRowState extends State<_ProjectTreeNodeRow> {
   bool _hovered = false;
+  Duration? _lastTapTime;
+  Offset? _lastTapPosition;
+  Duration _pointerDownTime = Duration.zero;
+  Offset _pointerDownPosition = Offset.zero;
+
+  void _handleTap() {
+    final last = _lastTapTime;
+    final elapsed = last == null ? null : _pointerDownTime - last;
+    if (widget.onDoubleTap != null &&
+        elapsed != null &&
+        elapsed >= kDoubleTapMinTime &&
+        elapsed <= kDoubleTapTimeout &&
+        (_pointerDownPosition - _lastTapPosition!).distance <= kDoubleTapSlop) {
+      _lastTapTime = null;
+      widget.onDoubleTap!();
+      return;
+    }
+    _lastTapTime = _pointerDownTime;
+    _lastTapPosition = _pointerDownPosition;
+    // Native double-tap recognition delays onTap; selection must be immediate.
+    widget.onTap();
+  }
 
   @override
   void didUpdateWidget(covariant _ProjectTreeNodeRow oldWidget) {
@@ -739,7 +1044,9 @@ class _ProjectTreeNodeRowState extends State<_ProjectTreeNodeRow> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final horizontalInset = 8.0 + (widget.indentLevel * 14);
+    final horizontalInset = widget.indentLevel == 0
+        ? 6.0
+        : widget.indentLevel * 12.0;
     final isHovered = _hovered && !widget.suppressHover;
     final fillColor = widget.selected
         ? AppTheme.treeSelectionFill(context)
@@ -762,62 +1069,100 @@ class _ProjectTreeNodeRowState extends State<_ProjectTreeNodeRow> {
       onExit: widget.suppressHover
           ? null
           : (_) => setState(() => _hovered = false),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 3),
-        child: InkWell(
-          onTap: widget.onTap,
-          onSecondaryTapDown: widget.onSecondaryTapDown == null
-              ? null
-              : (details) => widget.onSecondaryTapDown!(details.globalPosition),
-          borderRadius: AppTheme.controlRadiusOf(context),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: AppTheme.controlRadiusOf(context),
-              color: fillColor,
-            ),
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(horizontalInset, 5, 4, 5),
-              child: Row(
-                children: [
-                  Icon(widget.leadingIcon, size: 16, color: iconColor),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      widget.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        fontWeight: widget.selected
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                        color: titleColor,
+      child: Listener(
+        onPointerDown: (event) {
+          if (event.buttons != kPrimaryMouseButton) {
+            _lastTapTime = null;
+            return;
+          }
+          _pointerDownTime = event.timeStamp;
+          _pointerDownPosition = event.position;
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 3),
+          child: InkWell(
+            onTap: _handleTap,
+            onSecondaryTapDown: widget.onSecondaryTapDown == null
+                ? null
+                : (details) =>
+                      widget.onSecondaryTapDown!(details.globalPosition),
+            borderRadius: AppTheme.controlRadiusOf(context),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: AppTheme.controlRadiusOf(context),
+                color: fillColor,
+              ),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(horizontalInset, 3, 4, 3),
+                child: Row(
+                  children: [
+                    if (widget.indentLevel > 0)
+                      SizedBox(
+                        width: 18,
+                        height: 24,
+                        child: widget.isExpandable
+                            ? IconButton(
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints.tightFor(
+                                  width: 18,
+                                  height: 24,
+                                ),
+                                tooltip: context.tr(
+                                  widget.isExpanded ? '收起' : '展开',
+                                ),
+                                onPressed: () {
+                                  _lastTapTime = null;
+                                  widget.onToggleExpanded?.call();
+                                },
+                                icon: Icon(
+                                  widget.isExpanded
+                                      ? Icons.arrow_drop_down
+                                      : Icons.arrow_right,
+                                  size: 18,
+                                  color: iconColor,
+                                ),
+                              )
+                            : null,
+                      ),
+                    if (widget.isPdmFile)
+                      const PowerDesignerPdmIcon()
+                    else if (widget.isTable)
+                      ProjectTableIcon(color: iconColor)
+                    else if (widget.leadingIcon == Icons.folder_open ||
+                        widget.leadingIcon == Icons.folder_outlined)
+                      ProjectFolderIcon(
+                        expanded: widget.isExpanded,
+                        color: iconColor,
+                      )
+                    else
+                      Icon(widget.leadingIcon, size: 18, color: iconColor),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        widget.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontWeight: widget.selected
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: titleColor,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  IgnorePointer(
-                    ignoring: !showActions,
-                    child: Opacity(
-                      opacity: showActions ? 1 : 0,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ...widget.actions,
-                          if (widget.isExpandable)
-                            _TreeActionButton(
-                              icon: widget.isExpanded
-                                  ? Icons.expand_less
-                                  : Icons.expand_more,
-                              tooltip: context.tr(
-                                widget.isExpanded ? '收起' : '展开',
-                              ),
-                              onPressed: widget.onToggleExpanded,
-                            ),
-                        ],
+                    const SizedBox(width: 4),
+                    IgnorePointer(
+                      ignoring: !showActions,
+                      child: Opacity(
+                        opacity: showActions ? 1 : 0,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [...widget.actions],
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -842,7 +1187,7 @@ class _TreeActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return IconButton(
       visualDensity: const VisualDensity(horizontal: -3, vertical: -3),
-      constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+      constraints: const BoxConstraints.tightFor(width: 24, height: 24),
       padding: const EdgeInsets.all(1),
       splashRadius: 16,
       onPressed: onPressed,

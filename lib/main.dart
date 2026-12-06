@@ -18,16 +18,19 @@ import 'data/services/java_runtime_resolver.dart';
 import 'data/services/jdbc_reverse_service.dart';
 import 'data/services/pdm_parser_service.dart';
 import 'data/services/pdm_writer_service.dart';
+import 'data/services/window_state_service.dart';
 
 Future<void> main() async {
   final binding = WidgetsFlutterBinding.ensureInitialized();
   await windowManager.ensureInitialized();
   final themeController = ThemeController();
   await themeController.initialize();
+  final windowState = WindowStateService();
+  await windowState.initialize();
   final windowOptions = WindowOptions(
-    size: Platform.isMacOS ? null : const Size(1300, 720),
-    minimumSize: const Size(800, 500),
-    center: !Platform.isMacOS,
+    size: windowState.state.normalSize,
+    minimumSize: SavedWindowState.minimumSize,
+    center: true,
     backgroundColor: themeController.resolvedBackgroundColor,
     titleBarStyle: Platform.isMacOS ? null : TitleBarStyle.hidden,
   );
@@ -37,6 +40,7 @@ Future<void> main() async {
       'prepare',
       themeController.resolvedBackgroundColor.toARGB32(),
     );
+    await windowState.restoreWindowMode();
   }
 
   final startup = _loadController();
@@ -53,13 +57,15 @@ Future<void> main() async {
       await const MethodChannel(
         'pdm_viewer/startup',
       ).invokeMethod<void>('firstFrameReady');
+      await windowState.startTracking();
     });
   } else {
-    binding.addPostFrameCallback((_) {
-      windowManager.waitUntilReadyToShow(windowOptions, () async {
-        await windowManager.show();
-        await windowManager.focus();
-      });
+    binding.addPostFrameCallback((_) async {
+      await windowManager.waitUntilReadyToShow(windowOptions);
+      await windowState.restoreWindowMode();
+      await windowManager.show();
+      await windowManager.focus();
+      await windowState.startTracking();
     });
   }
 }
