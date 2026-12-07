@@ -4,6 +4,7 @@
 
 #include "flutter_window.h"
 #include "utils.h"
+#include "local_diagnostics.h"
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
@@ -13,9 +14,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     CreateAndAttachConsole();
   }
 
+  local_diagnostics::Initialize();
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
-  ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  const HRESULT com_result =
+      ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  local_diagnostics::Write("native.com.ready");
 
   flutter::DartProject project(L"data");
 
@@ -28,8 +32,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
   if (!window.Create(L"PdmViewer", origin, size)) {
+    local_diagnostics::Write("native.window.create.failed");
+    window.Destroy();
+    if (SUCCEEDED(com_result)) ::CoUninitialize();
     return EXIT_FAILURE;
   }
+  local_diagnostics::Write("native.window.created messageLoop.begin");
   window.SetQuitOnClose(true);
 
   ::MSG msg;
@@ -38,6 +46,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
-  ::CoUninitialize();
+  // window_manager.destroy posts WM_QUIT without destroying the HWND.
+  // Tear down Flutter while COM is alive and the window object is intact.
+  local_diagnostics::Write("native.messageLoop.end window.destroy.begin");
+  window.Destroy();
+  local_diagnostics::Write("native.window.destroy.end");
+  if (SUCCEEDED(com_result)) ::CoUninitialize();
+  local_diagnostics::Write("native.exit");
   return EXIT_SUCCESS;
 }

@@ -14,6 +14,13 @@ class _FakeUpdates extends AppUpdateService {
   _FakeUpdates(this.action);
   Future<AppUpdateResult> Function() action;
   int calls = 0;
+  int cancellations = 0;
+
+  @override
+  void cancel() {
+    cancellations++;
+    super.cancel();
+  }
 
   @override
   Future<AppUpdateResult> check() {
@@ -173,7 +180,8 @@ void main() {
     tester,
   ) async {
     final pending = Completer<AppUpdateResult>();
-    await mount(tester, _FakeUpdates(() => pending.future));
+    final service = _FakeUpdates(() => pending.future);
+    await mount(tester, service);
     await tester.tap(find.text('检查更新'));
     await tester.pump();
     await tester.tap(find.text('关闭'));
@@ -181,6 +189,7 @@ void main() {
     pending.complete(update);
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
+    expect(service.cancellations, 1);
     expect(tester.takeException(), isNull);
   });
 }

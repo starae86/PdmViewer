@@ -241,6 +241,8 @@ void main() {
       await tester.tap(find.text('Help'));
       await tester.pumpAndSettle();
       expect(find.text('Check for Updates'), findsOneWidget);
+      expect(find.text('Open Log Folder'), findsOneWidget);
+      expect(find.text('Open Data Folder'), findsOneWidget);
       await tester.tap(find.text('Support the Author'));
       await tester.pumpAndSettle();
       expect(find.text('Alipay'), findsOneWidget);

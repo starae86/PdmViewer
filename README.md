@@ -171,6 +171,21 @@ Choose **Help → Check for Updates** to check immediately, or open **Help → A
 
 This checks versions but **does not automatically download, replace, or restart the app**. Choose the correct Windows/macOS architecture on the release page. Publishers should update `pubspec.yaml` and use semantic release tags such as `v1.0.1`; drafts and prereleases are excluded.
 
+## Local Diagnostics
+
+Diagnostics stay on the computer; nothing is uploaded automatically.
+
+Use **Help → Open Log Folder** to locate logs, or **Help → Open Data Folder** to open the current SQLite data directory.
+
+- Windows: paste `%LOCALAPPDATA%\PdmViewer\logs` into File Explorer.
+- macOS: open `~/Library/Logs/PdmViewer`.
+- `app.log` appends startup stages, elapsed times, pending operations, and unhandled Dart/Flutter exception types and stacks across launches. Entries include the process ID. Arbitrary exception messages are omitted to avoid recording SQL or credentials.
+- Windows also writes `native-startup.log` before creating the Flutter engine, and captures engine stderr in `native-engine.log` for launches without a console. Native output can contain runtime error details; review it before sharing.
+
+If the process runs without a window, reproduce once and send the latest logs together with the application version and Windows version. `app.log` is capped at 10 MiB, rotating to `app.log.1` before the next entry would exceed the limit; only one backup is retained (up to 20 MiB in total). Old per-launch logs are left untouched. Native startup logs rotate at 512 KiB; engine stderr rotates at the next launch once it reaches that size.
+
+Logging failures do not block the application. A native crash may stop logs abruptly; these logs do not replace a Windows `.dmp` and do not automatically generate one.
+
 ## JDBC Reverse Engineering (Optional)
 
 Open **Database → Drivers / Data Sources / Reverse Engineer PDM**.

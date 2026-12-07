@@ -7,6 +7,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "utils.h"
+#include "local_diagnostics.h"
 
 namespace {
 int CALLBACK CollectFontFamily(const LOGFONTW* font, const TEXTMETRICW*,
@@ -22,7 +23,10 @@ int CALLBACK CollectFontFamily(const LOGFONTW* font, const TEXTMETRICW*,
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
-FlutterWindow::~FlutterWindow() {}
+FlutterWindow::~FlutterWindow() {
+  // Also cover early returns which bypass the normal message-loop teardown.
+  OnDestroy();
+}
 
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
@@ -33,13 +37,17 @@ bool FlutterWindow::OnCreate() {
 
   // The size here must match the window dimensions to avoid unnecessary surface
   // creation / destruction in the startup path.
+  local_diagnostics::Write("native.flutter.controller.begin");
   flutter_controller_ = std::make_unique<flutter::FlutterViewController>(
       frame.right - frame.left, frame.bottom - frame.top, project_);
   // Ensure that basic setup of the controller was successful.
   if (!flutter_controller_->engine() || !flutter_controller_->view()) {
+    local_diagnostics::Write("native.flutter.controller.failed");
     return false;
   }
+  local_diagnostics::Write("native.flutter.controller.ready plugins.begin");
   RegisterPlugins(flutter_controller_->engine());
+  local_diagnostics::Write("native.plugins.ready");
   flutter::MethodChannel<flutter::EncodableValue> font_channel(
       flutter_controller_->engine()->messenger(), "pdm_viewer/system_fonts",
       &flutter::StandardMethodCodec::GetInstance());
@@ -68,13 +76,19 @@ bool FlutterWindow::OnCreate() {
         result->Success(flutter::EncodableValue(values));
       });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  local_diagnostics::Write("native.flutter.child.attached");
 
   return true;
 }
 
 void FlutterWindow::OnDestroy() {
   if (flutter_controller_) {
-    flutter_controller_ = nullptr;
+    // Destruction can synchronously dispatch window messages. Clear the member
+    // first so reentrant callbacks cannot use a controller being destroyed.
+    auto controller = std::move(flutter_controller_);
+    local_diagnostics::Write("native.flutter.shutdown.begin");
+    controller.reset();
+    local_diagnostics::Write("native.flutter.shutdown.end");
   }
 
   Win32Window::OnDestroy();
@@ -96,7 +110,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
+      if (flutter_controller_ && flutter_controller_->engine()) {
+        flutter_controller_->engine()->ReloadSystemFonts();
+      }
       break;
   }
 

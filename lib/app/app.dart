@@ -449,6 +449,15 @@ class _ProjectShellState extends State<ProjectShell> with WindowListener {
     await showAppAboutDialog(context);
   }
 
+  Future<void> _openLocalDirectory(Future<String?> Function() open) async {
+    final error = await open();
+    if (error != null && mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: LText(error)));
+    }
+  }
+
   Future<void> _openDatabasePage(DatabaseManagementSection section) async {
     if (!mounted) {
       return;
@@ -496,6 +505,12 @@ class _ProjectShellState extends State<ProjectShell> with WindowListener {
                             onThemePressed: _showThemeColorDialog,
                             onCheckPdmChanges: _checkPdmChangesFromMenu,
                             onShowAbout: _showAboutDialog,
+                            onOpenLogs: () => _openLocalDirectory(
+                              widget.controller.openLogsDirectory,
+                            ),
+                            onOpenData: () => _openLocalDirectory(
+                              widget.controller.openDataDirectory,
+                            ),
                             onShowUserGuide: _showUserGuide,
                             locale: widget.themeController.locale,
                             onLocaleChanged: (locale) async {
@@ -660,6 +675,8 @@ class _WindowMenuBar extends StatelessWidget {
     required this.onThemePressed,
     required this.onCheckPdmChanges,
     required this.onShowAbout,
+    required this.onOpenData,
+    required this.onOpenLogs,
     required this.onShowUserGuide,
     required this.onShowDrivers,
     required this.onShowDataSources,
@@ -675,6 +692,8 @@ class _WindowMenuBar extends StatelessWidget {
   final Future<void> Function() onThemePressed;
   final Future<void> Function() onCheckPdmChanges;
   final Future<void> Function() onShowAbout;
+  final Future<void> Function() onOpenData;
+  final Future<void> Function() onOpenLogs;
   final Future<void> Function() onShowUserGuide;
   final Future<void> Function() onShowDrivers;
   final Future<void> Function() onShowDataSources;
@@ -795,6 +814,14 @@ class _WindowMenuBar extends StatelessWidget {
                       MenuItemButton(
                         onPressed: () => showAppUpdateDialog(context),
                         child: const LText('检查更新'),
+                      ),
+                      MenuItemButton(
+                        onPressed: onOpenData,
+                        child: const LText('打开数据目录'),
+                      ),
+                      MenuItemButton(
+                        onPressed: onOpenLogs,
+                        child: const LText('打开日志目录'),
                       ),
                       MenuItemButton(
                         onPressed: onShowAbout,

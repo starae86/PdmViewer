@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import 'app/app.dart';
 import 'app/state/app_controller.dart';
@@ -19,14 +22,48 @@ import 'data/services/jdbc_reverse_service.dart';
 import 'data/services/pdm_parser_service.dart';
 import 'data/services/pdm_writer_service.dart';
 import 'data/services/window_state_service.dart';
+import 'data/services/local_diagnostics.dart';
 
-Future<void> main() async {
+void main() {
+  final log = LocalDiagnostics.instance;
+  log.initialize();
+  runZonedGuarded(() async {
+    await _startApplication();
+  }, (error, stack) => log.error('dart.unhandled', error, stack));
+}
+
+Future<void> _startApplication() async {
+  final log = LocalDiagnostics.instance;
   final binding = WidgetsFlutterBinding.ensureInitialized();
-  await windowManager.ensureInitialized();
+  final previousFlutterHandler = FlutterError.onError;
+  FlutterError.onError = (details) {
+    log.error(
+      'flutter.framework',
+      details.exception,
+      details.stack ?? StackTrace.current,
+    );
+    if (previousFlutterHandler != null) {
+      previousFlutterHandler(details);
+    } else {
+      FlutterError.presentError(details);
+    }
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    log.error('platform.unhandled', error, stack);
+    return true;
+  };
+  log.info('flutter.binding.ready');
+  unawaited(_recordAppVersion());
+  await log.step('window.initialize', windowManager.ensureInitialized);
   final themeController = ThemeController();
-  await themeController.initialize();
+  await log.step('theme.initialize', themeController.initialize);
   final windowState = WindowStateService();
-  await windowState.initialize();
+  await log.step('window.state.initialize', windowState.initialize);
+  log.info(
+    'window.state width=${windowState.state.normalSize.width} '
+    'height=${windowState.state.normalSize.height} '
+    'maximized=${windowState.state.maximized} fullscreen=${windowState.state.fullScreen}',
+  );
   final windowOptions = WindowOptions(
     size: windowState.state.normalSize,
     minimumSize: SavedWindowState.minimumSize,
@@ -35,16 +72,23 @@ Future<void> main() async {
     titleBarStyle: Platform.isMacOS ? null : TitleBarStyle.hidden,
   );
   if (Platform.isMacOS) {
-    await windowManager.waitUntilReadyToShow(windowOptions);
-    await const MethodChannel('pdm_viewer/startup').invokeMethod<void>(
-      'prepare',
-      themeController.resolvedBackgroundColor.toARGB32(),
+    await log.step(
+      'window.ready',
+      () => windowManager.waitUntilReadyToShow(windowOptions),
     );
-    await windowState.restoreWindowMode();
+    await log.step(
+      'macos.prepare',
+      () => const MethodChannel('pdm_viewer/startup').invokeMethod<void>(
+        'prepare',
+        themeController.resolvedBackgroundColor.toARGB32(),
+      ),
+    );
+    await log.step('window.mode.restore', windowState.restoreWindowMode);
   }
 
   final startup = _loadController();
   final controller = Platform.isMacOS ? null : await startup;
+  log.info('flutter.runApp.begin');
   runApp(
     PdmReaderApp(
       controller: controller,
@@ -52,26 +96,51 @@ Future<void> main() async {
       themeController: themeController,
     ),
   );
+  binding.waitUntilFirstFrameRasterized.then((_) {
+    log.info('flutter.firstFrame.rasterized');
+  });
   if (Platform.isMacOS) {
     binding.waitUntilFirstFrameRasterized.then((_) async {
-      await const MethodChannel(
-        'pdm_viewer/startup',
-      ).invokeMethod<void>('firstFrameReady');
-      await windowState.startTracking();
+      await log.step(
+        'macos.firstFrameReady',
+        () => const MethodChannel(
+          'pdm_viewer/startup',
+        ).invokeMethod<void>('firstFrameReady'),
+      );
+      await log.step('window.tracking.start', windowState.startTracking);
+      log.info('startup.complete');
     });
   } else {
     binding.addPostFrameCallback((_) async {
-      await windowManager.waitUntilReadyToShow(windowOptions);
-      await windowState.restoreWindowMode();
-      await windowManager.show();
-      await windowManager.focus();
-      await windowState.startTracking();
+      log.info('flutter.firstFrame.built');
+      await log.step(
+        'window.ready',
+        () => windowManager.waitUntilReadyToShow(windowOptions),
+      );
+      await log.step('window.mode.restore', windowState.restoreWindowMode);
+      await log.step('window.show', windowManager.show);
+      await log.step('window.focus', windowManager.focus);
+      await log.step('window.tracking.start', windowState.startTracking);
+      log.info('startup.complete');
     });
   }
 }
 
+Future<void> _recordAppVersion() async {
+  final log = LocalDiagnostics.instance;
+  try {
+    final info = await PackageInfo.fromPlatform().timeout(
+      const Duration(seconds: 2),
+    );
+    log.info('app.version=${info.version}+${info.buildNumber}');
+  } catch (error, stack) {
+    log.error('app.version.unavailable', error, stack);
+  }
+}
+
 Future<AppController> _loadController() async {
-  final database = await AppDatabase.open();
+  final log = LocalDiagnostics.instance;
+  final database = await log.step('database.open', () => AppDatabase.open());
   final projectRepository = ProjectRepository(database);
   final searchRepository = SearchRepository(database);
   final parserService = PdmParserService();
@@ -98,6 +167,6 @@ Future<AppController> _loadController() async {
     jdbcReverseService: jdbcReverseService,
     pdmWriterService: pdmWriterService,
   );
-  await controller.initialize();
+  await log.step('controller.initialize', controller.initialize);
   return controller;
 }

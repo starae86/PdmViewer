@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -30,6 +31,53 @@ void main() {
     addTearDown(() => server.close(force: true));
     return Uri.parse('http://127.0.0.1:${server.port}/latest');
   }
+
+  test('cancelling an active request prevents provider fallback', () async {
+    final started = Completer<void>();
+    var fallbackCalls = 0;
+    final primary = await serve((_) => started.complete());
+    final fallback = await serve((request) {
+      fallbackCalls++;
+      request.response.close();
+    });
+    final service = AppUpdateService(
+      endpoint: primary,
+      fallbackEndpoint: fallback,
+      readVersion: () async => '1.0.0',
+    );
+    final result = expectLater(
+      service.check(),
+      throwsA(isA<AppUpdateException>()),
+    );
+    await started.future;
+    service.cancel();
+    await result.timeout(const Duration(seconds: 2));
+    expect(fallbackCalls, 0);
+  });
+
+  test(
+    'application close cancels checks waiting for package version',
+    () async {
+      final version = Completer<String>();
+      var calls = 0;
+      final endpoint = await serve((request) {
+        calls++;
+        request.response.close();
+      });
+      final service = AppUpdateService(
+        endpoint: endpoint,
+        readVersion: () => version.future,
+      );
+      final result = expectLater(
+        service.check(),
+        throwsA(isA<AppUpdateException>()),
+      );
+      AppUpdateService.cancelAll();
+      version.complete('1.0.0');
+      await result;
+      expect(calls, 0);
+    },
+  );
 
   test('semantic comparison ignores build metadata and supports v tags', () {
     for (final entry in [

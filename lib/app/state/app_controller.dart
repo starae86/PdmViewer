@@ -10,6 +10,8 @@ import '../../data/repositories/project_repository.dart';
 import '../../data/repositories/reverse_task_preset_repository.dart';
 import '../../data/repositories/runtime_settings_repository.dart';
 import '../../data/services/java_runtime_resolver.dart';
+import '../../data/services/local_directory_service.dart';
+import '../../data/services/local_diagnostics.dart';
 import '../../data/services/jdbc_reverse_service.dart';
 import '../../data/repositories/search_repository.dart';
 import '../../data/services/pdm_parser_service.dart';
@@ -928,32 +930,17 @@ class AppController extends ChangeNotifier {
     return null;
   }
 
-  Future<String?> openPdmFolder(String filePath) async {
-    final directory = path.dirname(filePath);
-    if (!Directory(directory).existsSync()) {
-      return '打开目录失败：$directory';
-    }
-    try {
-      if (Platform.isWindows) {
-        await Process.start('explorer.exe', [
-          directory,
-        ], mode: ProcessStartMode.detached);
-      } else if (Platform.isMacOS) {
-        await Process.start('open', [
-          directory,
-        ], mode: ProcessStartMode.detached);
-      } else if (Platform.isLinux) {
-        await Process.start('xdg-open', [
-          directory,
-        ], mode: ProcessStartMode.detached);
-      } else {
-        return '当前平台暂不支持直接打开目录：$directory';
-      }
-      return null;
-    } catch (_) {
-      return '打开目录失败：$directory';
-    }
-  }
+  Future<String?> openPdmFolder(String filePath) =>
+      LocalDirectoryService().open(path.dirname(filePath));
+
+  Future<String?> openDataDirectory() => LocalDirectoryService().open(
+    _projectRepository.database.rootDirectory.path,
+  );
+
+  Future<String?> openLogsDirectory() => LocalDirectoryService().open(
+    LocalDiagnostics.defaultDirectory().path,
+    create: true,
+  );
 
   void scheduleQueryUpdate(String value) {
     _draftQuery = value;

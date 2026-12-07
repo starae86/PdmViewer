@@ -24,6 +24,11 @@ void main() {
   var hidden = false;
   var nativeReads = 0;
   Future<bool>? minimizedResponse;
+  Future<void>? maximizeResponse;
+  var failMaximize = false;
+  var failFullScreen = false;
+  var failRecovery = false;
+  var unmaximizeCalls = 0;
   late Completer<void> destroyed;
   Future<void> Function()? beforeDestroy;
 
@@ -36,6 +41,9 @@ void main() {
     hidden = false;
     nativeReads = 0;
     minimizedResponse = null;
+    maximizeResponse = null;
+    failMaximize = failFullScreen = failRecovery = false;
+    unmaximizeCalls = 0;
     destroyed = Completer<void>();
     beforeDestroy = null;
     binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
@@ -64,10 +72,21 @@ void main() {
           };
         case 'maximize':
           maximizeCalls++;
+          if (failMaximize) throw PlatformException(code: 'maximize_failed');
+          await maximizeResponse;
           maximized = true;
+          return null;
+        case 'unmaximize':
+          unmaximizeCalls++;
+          if (failRecovery) throw PlatformException(code: 'restore_failed');
+          maximized = false;
           return null;
         case 'setFullScreen':
           fullScreenCalls++;
+          if (failFullScreen &&
+              (call.arguments as Map)['isFullScreen'] == true) {
+            throw PlatformException(code: 'fullscreen_failed');
+          }
           fullScreen = (call.arguments as Map)['isFullScreen'] as bool;
           return null;
         case 'setPreventClose':
@@ -107,6 +126,87 @@ void main() {
       await service.restoreWindowMode();
       expect(maximizeCalls, 1);
       expect(boundsReads, 0);
+    },
+  );
+
+  test(
+    'directory permission failure uses defaults and disables saving',
+    () async {
+      await service.dispose();
+      service = WindowStateService(
+        resolveStorageDirectory: () async =>
+            throw const FileSystemException('denied'),
+        readWorkArea: () async => const Size(1920, 1080),
+      );
+      await service.initialize();
+      expect(service.state.maximized, isTrue);
+      await service.startTracking();
+      await service.captureAndSave();
+      expect(await file.exists(), isFalse);
+    },
+  );
+
+  test(
+    'stalled directory resolution times out and late completion is ignored',
+    () async {
+      await service.dispose();
+      final directory = Completer<Directory>();
+      service = WindowStateService(
+        resolveStorageDirectory: () => directory.future,
+        readWorkArea: () async => null,
+        startupTimeout: const Duration(milliseconds: 20),
+      );
+      await service.initialize().timeout(const Duration(seconds: 1));
+      directory.complete(temp);
+      await Future<void>.delayed(Duration.zero);
+      await service.startTracking();
+      await service.captureAndSave();
+      expect(await file.exists(), isFalse);
+    },
+  );
+
+  test('maximize and normal-mode failures cannot block startup', () async {
+    failMaximize = failRecovery = true;
+    await service.restoreWindowMode();
+    expect(service.state.maximized, isFalse);
+    expect(service.state.fullScreen, isFalse);
+    expect(unmaximizeCalls, 1);
+  });
+
+  test('a pending maximize has a bounded wait', () async {
+    await service.dispose();
+    service = WindowStateService(
+      storagePath: file.path,
+      readWorkArea: () async => null,
+      startupTimeout: const Duration(milliseconds: 20),
+    );
+    await service.initialize();
+    final pending = Completer<void>();
+    maximizeResponse = pending.future;
+    await service.restoreWindowMode().timeout(const Duration(seconds: 1));
+    expect(service.state.maximized, isFalse);
+    expect(unmaximizeCalls, 1);
+    pending.complete();
+    await Future<void>.delayed(Duration.zero);
+  });
+
+  test(
+    'fullscreen failure attempts ordinary window mode without throwing',
+    () async {
+      await service.dispose();
+      await file.writeAsString(
+        jsonEncode(const SavedWindowState(fullScreen: true).toJson()),
+      );
+      service = WindowStateService(
+        storagePath: file.path,
+        readWorkArea: () async => null,
+      );
+      await service.initialize();
+      failFullScreen = true;
+      await service.restoreWindowMode();
+      expect(service.state.fullScreen, isFalse);
+      expect(fullScreenCalls, 2);
+      expect(unmaximizeCalls, 1);
     },
   );
 

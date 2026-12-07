@@ -8,6 +8,8 @@ import 'package:screen_retriever/screen_retriever.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app_storage_directory.dart';
+import 'local_diagnostics.dart';
+import 'app_update_service.dart';
 
 class SavedWindowState {
   const SavedWindowState({
@@ -71,12 +73,18 @@ class WindowStateService with WindowListener {
   WindowStateService({
     String? storagePath,
     Future<Size?> Function()? readWorkArea,
+    Future<Directory> Function()? resolveStorageDirectory,
+    this.startupTimeout = const Duration(seconds: 2),
   }) : _storagePath = storagePath,
+       _resolveStorageDirectory =
+           resolveStorageDirectory ?? AppStorageDirectory.resolve,
        _readWorkArea = readWorkArea ?? _primaryWorkArea;
 
   final String? _storagePath;
   final Future<Size?> Function() _readWorkArea;
-  late File _file;
+  final Future<Directory> Function() _resolveStorageDirectory;
+  final Duration startupTimeout;
+  File? _file;
   SavedWindowState _state = const SavedWindowState();
   SavedWindowState get state => _state;
   Timer? _saveTimer;
@@ -94,35 +102,76 @@ class WindowStateService with WindowListener {
   }
 
   Future<void> initialize() async {
-    _file = File(
-      _storagePath ??
-          path.join((await AppStorageDirectory.resolve()).path, 'window.json'),
-    );
+    _state = const SavedWindowState();
+    _file = null;
+    _queuedContents = null;
     try {
-      if (await _file.exists()) {
-        final data = jsonDecode(await _file.readAsString());
+      final file = _storagePath == null
+          ? File(
+              path.join(
+                (await _resolveStorageDirectory().timeout(startupTimeout)).path,
+                'window.json',
+              ),
+            )
+          : File(_storagePath);
+      _file = file;
+      final contents = await (() async {
+        return await file.exists() ? await file.readAsString() : null;
+      })().timeout(startupTimeout);
+      if (contents != null) {
+        final data = jsonDecode(contents);
         if (data is Map<String, dynamic>) {
           _state = SavedWindowState.fromJson(data);
           _queuedContents = jsonEncode(data);
         }
       }
-    } catch (_) {
+    } catch (error, stack) {
       _state = const SavedWindowState();
+      LocalDiagnostics.instance.error(
+        'window.state.load.fallback',
+        error,
+        stack,
+      );
     }
     try {
-      _state = _state.fitTo(
-        await _readWorkArea().timeout(const Duration(seconds: 2)),
-      );
-    } catch (_) {
+      _state = _state.fitTo(await _readWorkArea().timeout(startupTimeout));
+    } catch (error, stack) {
       // Monitor discovery must not prevent the application from opening.
+      LocalDiagnostics.instance.error('window.workArea.fallback', error, stack);
     }
   }
 
   Future<void> restoreWindowMode() async {
-    if (_state.fullScreen) {
-      await windowManager.setFullScreen(true);
-    } else if (_state.maximized) {
-      await windowManager.maximize();
+    try {
+      if (_state.fullScreen) {
+        await windowManager.setFullScreen(true).timeout(startupTimeout);
+      } else if (_state.maximized) {
+        await windowManager.maximize().timeout(startupTimeout);
+      }
+    } catch (error, stack) {
+      LocalDiagnostics.instance.error(
+        'window.mode.restore.fallback',
+        error,
+        stack,
+      );
+      final wasFullScreen = _state.fullScreen;
+      _state = SavedWindowState(
+        normalSize: _state.normalSize,
+        maximized: false,
+      );
+      try {
+        // Best effort only: a broken mode change must not block window.show.
+        if (wasFullScreen) {
+          await windowManager.setFullScreen(false).timeout(startupTimeout);
+        }
+        await windowManager.unmaximize().timeout(startupTimeout);
+      } catch (error, stack) {
+        LocalDiagnostics.instance.error(
+          'window.mode.normal.fallback',
+          error,
+          stack,
+        );
+      }
     }
   }
 
@@ -214,6 +263,8 @@ class WindowStateService with WindowListener {
   }
 
   Future<void> _persistState() async {
+    final file = _file;
+    if (file == null) return;
     final contents = jsonEncode(_state.toJson());
     if (contents == _queuedContents) {
       await _writes;
@@ -221,10 +272,10 @@ class WindowStateService with WindowListener {
     }
     _queuedContents = contents;
     final write = _writes.then((_) async {
-      await _file.parent.create(recursive: true);
-      final temporary = File('${_file.path}.tmp');
+      await file.parent.create(recursive: true);
+      final temporary = File('${file.path}.tmp');
       await temporary.writeAsString(contents);
-      await temporary.rename(_file.path);
+      await temporary.rename(file.path);
     });
     _writes = write.catchError((Object _) {
       if (_queuedContents == contents) _queuedContents = null;
@@ -253,6 +304,8 @@ class WindowStateService with WindowListener {
   Future<void> _saveAndClose() async {
     if (!_tracking || _closing) return;
     _closing = true;
+    LocalDiagnostics.instance.info('window.close.begin');
+    AppUpdateService.cancelAll();
     _saveTimer?.cancel();
     try {
       await windowManager.hide().timeout(const Duration(milliseconds: 80));
@@ -274,6 +327,7 @@ class WindowStateService with WindowListener {
       _captureGeneration++;
       _captureAgain = false;
     }
+    LocalDiagnostics.instance.info('window.destroy.begin');
     await windowManager.destroy();
   }
 

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:pub_semver/pub_semver.dart';
+import 'local_diagnostics.dart';
 
 class AppUpdateResult {
   const AppUpdateResult({
@@ -57,6 +58,31 @@ class AppUpdateService {
   final Uri? fallbackEndpoint;
   final Future<String> Function() _readVersion;
   final Duration timeout;
+  static final Set<AppUpdateService> _running = {};
+  final Set<HttpClient> _clients = {};
+  int _generation = 0;
+
+  void cancel() {
+    _generation++;
+    for (final client in _clients.toList()) {
+      client.close(force: true);
+    }
+    _clients.clear();
+    LocalDiagnostics.instance.info('update.cancel');
+  }
+
+  static void cancelAll() {
+    LocalDiagnostics.instance.info(
+      'update.cancelAll active=${_running.length}',
+    );
+    for (final service in _running.toList()) {
+      service.cancel();
+    }
+  }
+
+  void _checkActive(int generation) {
+    if (generation != _generation) throw const AppUpdateException('检查更新已取消。');
+  }
 
   static Future<String> _installedVersion() async =>
       (await PackageInfo.fromPlatform()).version;
@@ -66,6 +92,16 @@ class AppUpdateService {
   );
 
   Future<AppUpdateResult> check() async {
+    final generation = _generation;
+    _running.add(this);
+    try {
+      return await _check(generation);
+    } finally {
+      _running.remove(this);
+    }
+  }
+
+  Future<AppUpdateResult> _check(int generation) async {
     late String current;
     try {
       current = await _readVersion().timeout(timeout);
@@ -73,12 +109,18 @@ class AppUpdateService {
     } catch (_) {
       throw const AppUpdateException('无法读取当前应用版本，请重启应用后重试。');
     }
+    _checkActive(generation);
     try {
-      return await _attempt(endpoint, current, gitee: false);
+      final result = await _attempt(endpoint, current, gitee: false);
+      _checkActive(generation);
+      return result;
     } catch (_) {
+      _checkActive(generation);
       final fallback = fallbackEndpoint;
       if (fallback == null) rethrow;
-      return _attempt(fallback, current, gitee: true);
+      final result = await _attempt(fallback, current, gitee: true);
+      _checkActive(generation);
+      return result;
     }
   }
 
@@ -91,6 +133,11 @@ class AppUpdateService {
       ..minimumTlsProtocolVersion = TlsProtocolVersion.tls1_2;
     final client = HttpClient(context: securityContext)
       ..connectionTimeout = timeout;
+    _clients.add(client);
+    final watch = Stopwatch()..start();
+    LocalDiagnostics.instance.info(
+      'update.request.begin host=${endpoint.host} minTls=1.2',
+    );
     try {
       return await _fetch(
         client,
@@ -98,16 +145,31 @@ class AppUpdateService {
         endpoint: endpoint,
         gitee: gitee,
       ).timeout(timeout);
-    } on AppUpdateException {
-      rethrow;
-    } on TimeoutException {
-      throw const AppUpdateException('检查更新超时，请检查网络后重试。');
-    } on IOException {
-      throw const AppUpdateException('无法连接 GitHub，请检查网络后重试。');
-    } catch (_) {
+    } catch (error, stack) {
+      final code = switch (error) {
+        TlsException e => e.osError?.errorCode,
+        SocketException e => e.osError?.errorCode,
+        _ => null,
+      };
+      LocalDiagnostics.instance.error(
+        'update.request.failed host=${endpoint.host} osCode=$code',
+        error,
+        stack,
+      );
+      if (error is AppUpdateException) rethrow;
+      if (error is TimeoutException) {
+        throw const AppUpdateException('检查更新超时，请检查网络后重试。');
+      }
+      if (error is IOException) {
+        throw const AppUpdateException('无法连接 GitHub，请检查网络后重试。');
+      }
       throw const AppUpdateException('无法解析更新信息，请前往发布页面查看。');
     } finally {
       client.close(force: true);
+      _clients.remove(client);
+      LocalDiagnostics.instance.info(
+        'update.request.closed host=${endpoint.host} elapsedMs=${watch.elapsedMilliseconds}',
+      );
     }
   }
 
@@ -127,6 +189,9 @@ class AppUpdateService {
     );
     if (!gitee) request.headers.set('X-GitHub-Api-Version', '2022-11-28');
     final response = await request.close();
+    LocalDiagnostics.instance.info(
+      'update.response host=${endpoint.host} status=${response.statusCode}',
+    );
     if (response.statusCode == 404) {
       throw const AppUpdateException('未找到正式发布版本，请前往发布页面查看。');
     }

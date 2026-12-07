@@ -43,6 +43,12 @@ class _AppUpdateButtonState extends State<AppUpdateButton> {
     if (widget.checkOnOpen) _check();
   }
 
+  @override
+  void dispose() {
+    _service.cancel();
+    super.dispose();
+  }
+
   Future<void> _check() async {
     if (_checking) return;
     setState(() => _checking = true);

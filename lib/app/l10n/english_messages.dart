@@ -169,6 +169,8 @@ const englishMessages = <String, String>{
   '删除项目': 'Delete Project',
   '删除 PDM': 'Remove PDM',
   '打开所在文件夹': 'Open Containing Folder',
+  '打开数据目录': 'Open Data Folder',
+  '打开日志目录': 'Open Log Folder',
   '预览 SQL': 'Preview SQL',
   '项目名称': 'Project Name',
   '项目名称不能为空。': 'Project name is required.',
